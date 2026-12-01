@@ -9359,7 +9359,7 @@ function ewpa_register_custom_abilities(): void {
 					$query_type = ( isset( $input['query_type'] ) && '' !== $input['query_type'] ) ? sanitize_key( $input['query_type'] ) : ( $current['query_type'] ?? '' );
 
 					if ( '' === $query_type ) {
-						return new WP_Error( 'invalid_type', __( 'Could not determine the query type — pass query_type explicitly.', 'enable-abilities-for-mcp' ) );
+						return new WP_Error( 'invalid_type', __( 'Could not determine the current type of this query, so it was not changed. Edit it in JetEngine.', 'enable-abilities-for-mcp' ) );
 					}
 
 					$type_check = ewpa_check_je_query_type( $current['query_type'] ?? '', $query_type );

@@ -766,6 +766,26 @@ foreach ( EWPA_MODES as $mode ) {
 	ewpa_check( $mode . ': a restriction on one order applies to that order only', ! ewpa_order_request_user_can( 1, 50 ) && ewpa_order_request_user_can( 1, 51 ) );
 }
 
+// While one order is checked, other posts keep their own capabilities. User 6 manages orders, not posts.
+ewpa_reset( 'hpos_old' );
+$GLOBALS['ewpa_posts'][99] = array(
+	'type'   => 'post',
+	'author' => 1,
+);
+$ewpa_nested               = null;
+add_filter(
+	'map_meta_cap',
+	static function ( $caps, $cap, $user_id, $args ) use ( &$ewpa_nested ) {
+		if ( 'edit_post' === $cap && 50 === (int) $args[0] ) {
+			$ewpa_nested = user_can( 6, 'edit_post', 99 );
+		}
+		return $caps;
+	},
+	10,
+	4
+);
+ewpa_check( 'the order check does not change the capabilities of other posts', ewpa_order_request_user_can( 6, 50 ) && false === $ewpa_nested );
+
 /*
  * ==========================================================================
  * WHAT THE REVIEWER DECIDES

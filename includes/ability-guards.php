@@ -338,11 +338,20 @@ function ewpa_check_generic_write( string $post_type, string $operation ) {
 /**
  * Checks that a generic ability may update a post.
  *
+ * LearnDash lets group leaders edit every essay, and the course of an essay
+ * decides who may read it. Users who cannot read an essay cannot write to it
+ * either, or they could move it to one of their courses and then read it.
+ *
  * @param object $post   Post object; a revision counts as its parent.
  * @param string $status Requested status, empty to keep the current one.
  * @return true|WP_Error
  */
 function ewpa_check_generic_update( $post, string $status = '' ) {
+	$check = ewpa_check_essay_access( $post );
+	if ( true !== $check ) {
+		return $check;
+	}
+
 	$target = ewpa_resolve_revision( $post );
 	$check  = ewpa_check_generic_write( (string) $target->post_type, 'update' );
 

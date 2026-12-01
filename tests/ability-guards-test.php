@@ -557,7 +557,7 @@ if ( 'hpos' === $ewpa_case ) {
 }
 
 function wc_get_order_types( $for = '' ) {
-	return array( 'shop_order', 'shop_order_refund' );
+	return array( 'shop_order', 'shop_order_refund', 'shop_custom_order' );
 }
 
 if ( 'no-learndash' !== $ewpa_case ) {
@@ -996,6 +996,27 @@ ewpa_reset();
 $result = ewpa_run( 'update-post', array( 'post_id' => 10, 'status' => 'draft' ) );
 ewpa_check( 's2_update_post_still_changes_the_status_of_a_post', ! is_wp_error( $result ) && 'draft' === $GLOBALS['ewpa_db'][10]['post_status'] );
 
+// Real order statuses are not the ones of posts, so "publish" is a change too.
+foreach ( array( 'publish', 'draft' ) as $ewpa_status ) {
+	ewpa_reset();
+	$GLOBALS['ewpa_db'][30]['post_status'] = 'wc-processing';
+	clean_post_cache( 30 );
+	$result = ewpa_run( 'update-post', array( 'post_id' => 30, 'status' => $ewpa_status ) );
+	ewpa_check( "s2_update_post_cannot_set_a_processing_order_to_{$ewpa_status}", 'wc-processing' === $GLOBALS['ewpa_db'][30]['post_status'] && ewpa_is_error( $result, 'order_status_not_allowed' ) );
+}
+
+// Order types added by other plugins.
+foreach ( array(
+	'delete-post' => array( array(), 'trash_not_supported' ),
+	'update-post' => array( array( 'status' => 'draft' ), 'order_status_not_allowed' ),
+) as $ability => $case ) {
+	ewpa_reset();
+	$GLOBALS['ewpa_types']['shop_custom_order'] = $GLOBALS['ewpa_types']['shop_order'];
+	$GLOBALS['ewpa_db'][32]                     = ewpa_row( 32, 'shop_custom_order', 1 );
+	$result                                     = ewpa_run( $ability, array_merge( array( 'post_id' => 32 ), $case[0] ) );
+	ewpa_check( "s2_{$ability}_refuses_other_order_types", 'publish' === ( $GLOBALS['ewpa_db'][32]['post_status'] ?? '' ) && ewpa_is_error( $result, $case[1] ) );
+}
+
 // A site can open private types to the CPT abilities with a filter.
 $ewpa_allow_orders = static function ( $types ) {
 	return array_merge( $types, array( 'shop_order' ) );
@@ -1181,6 +1202,26 @@ ewpa_reset();
 ewpa_login( 5 );
 $result = ewpa_run( 'get-post-meta', array( 'post_id' => 40, 'meta_key' => 'upload' ) );
 ewpa_check( 's4a_leader_reads_the_meta_of_an_allowed_essay', true === ( $result['found'] ?? null ) );
+
+// Writers: LearnDash lets leaders edit every essay, and the course decides which ones they may read.
+// Essay 41 is for course 71, so leader 5 may not read it, even though the student is in the group.
+foreach ( array(
+	'update-post-meta' => array( 'post_id' => 41, 'meta_key' => 'course_id', 'meta_value' => '70' ),
+	'update-cpt-item'  => array( 'post_id' => 41, 'meta' => array( 'course_id' => '70' ) ),
+	'search-replace'   => array( 'post_id' => 41, 'search' => 'Content', 'replace' => 'Text' ),
+) as $ability => $input ) {
+	ewpa_reset();
+	ewpa_login( 5 );
+	$GLOBALS['ewpa_caps'][] = 'edit_posts';
+	$result                 = ewpa_run( $ability, $input );
+	ewpa_check( "s4a_{$ability}_cannot_change_a_hidden_essay", '70' !== get_post_meta( 41, 'course_id', true ) && 'Content 41' === $GLOBALS['ewpa_db'][41]['post_content'] && ewpa_is_error( $result, 'forbidden' ) );
+	ewpa_check( "s4a_{$ability}_does_not_open_a_hidden_essay", ewpa_is_error( ewpa_run( 'get-cpt-item', array( 'post_id' => 41 ) ), 'forbidden' ) );
+}
+ewpa_reset();
+ewpa_login( 5 );
+ewpa_check( 's4a_an_empty_update_does_not_return_the_permalink', ewpa_is_error( ewpa_run( 'update-cpt-item', array( 'post_id' => 41 ) ), 'forbidden' ) );
+$result = ewpa_run( 'update-cpt-item', array( 'post_id' => 40, 'title' => 'Reviewed' ) );
+ewpa_check( 's4a_leader_still_edits_an_allowed_essay', ! is_wp_error( $result ) && 'Reviewed' === $GLOBALS['ewpa_db'][40]['post_title'] );
 
 // Copies: these users may create essays and read_post lets them read any.
 ewpa_reset();
@@ -1414,6 +1455,11 @@ $result = ewpa_run( 'update-post-meta', array( 'post_id' => 10, 'meta_key' => '\
 ewpa_check( 's4c_a_slash_does_not_unprotect_a_key', is_wp_error( $result ) && 'old' === get_post_meta( 10, '_internal', true ) );
 $result = ewpa_run( 'update-post-meta', array( 'post_id' => 10, 'meta_key' => "\u{FF3F}internal", 'meta_value' => 'new' ) );
 ewpa_check( 's4c_another_spelling_does_not_unprotect_a_key', ewpa_is_error( $result, 'protected_meta' ) && 'old' === get_post_meta( 10, '_internal', true ) );
+
+ewpa_reset();
+add_post_meta( 10, '_wp_old_slug', 'old' );
+$result = ewpa_run( 'update-post-meta', array( 'post_id' => 10, 'meta_key' => "\u{FF3F}wp_old_slug", 'meta_value' => 'new' ) );
+ewpa_check( 's4c_another_spelling_of_a_reserved_key_is_refused', ewpa_is_error( $result, 'blocked_key' ) && 'old' === get_post_meta( 10, '_wp_old_slug', true ) );
 
 // Normal editing with every dedicated ability off.
 $ewpa_all_off = array( 'fse-update-template', 'update-menu-item', 'remove-menu-item', 'add-menu-item', 'elementor-update-element', 'elementor-bind-dynamic-field' );
