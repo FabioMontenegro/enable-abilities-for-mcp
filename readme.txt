@@ -62,7 +62,7 @@ Prefer tokens? Application Passwords (per-user) and a single-admin Bearer token 
 
 **Write (create & modify):**
 
-* Create, update, and delete posts
+* Create and update posts, and move them to the trash (never deleted permanently)
 * Create categories and tags
 * Create pages
 * Moderate comments: hold, spam, and trash are immediate; approving a comment needs human confirmation in wp-admin
@@ -92,7 +92,7 @@ Prefer tokens? Application Passwords (per-user) and a single-admin Bearer token 
 * List all registered custom post types with configuration and taxonomies
 * Get items from any CPT with filtering, search, and taxonomy queries
 * Get full details of a CPT item including all meta fields (WooCommerce, ACF, JetEngine, etc.)
-* Create, update, and delete CPT items with taxonomy and meta field support
+* Create and update CPT items with taxonomy and meta field support, and move them to the trash (never deleted permanently)
 * Get CPT taxonomies with their terms
 * Assign taxonomy terms to CPT items
 * Read term meta by exact key, or all meta for a term
@@ -106,7 +106,7 @@ Prefer tokens? Application Passwords (per-user) and a single-admin Bearer token 
 * Update product price, sale price, stock quantity, and status
 * List orders with customer, total, status, and date (HPOS-compatible)
 * Get full order detail: line items, billing/shipping, totals, and notes
-* Update order status with optional note
+* Ask for an order status change with an optional note; a person who can edit the order confirms it under WooCommerce > MCP Requests before anything changes
 * List customers with email, name, total spent, and order count
 
 **The Events Calendar:**
@@ -157,7 +157,7 @@ Prefer tokens? Application Passwords (per-user) and a single-admin Bearer token 
 
 * List all Query Builder queries with id, name, and query type
 * Get the full settings of one query by id
-* Update an existing query's name, type, or arguments — the missing counterpart to JetEngine's own native "Add Query" MCP tool, which has no edit/get/list equivalent (opt-in — write)
+* Update an existing query's name, type, or arguments — the missing counterpart to JetEngine's own native "Add Query" MCP tool, which has no edit/get/list equivalent; SQL queries cannot be changed (opt-in — write)
 
 **Elementor:**
 
