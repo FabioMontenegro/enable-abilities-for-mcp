@@ -567,6 +567,7 @@ function ewpa_register_ability_with_log( $name, $args ) {
 
 require dirname( __DIR__ ) . '/includes/multilanguage.php';
 require dirname( __DIR__ ) . '/includes/thirdparty.php';
+require dirname( __DIR__ ) . '/includes/ability-guards.php';
 require dirname( __DIR__ ) . '/includes/abilities.php';
 
 /*

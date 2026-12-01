@@ -269,7 +269,8 @@ function ewpa_check_post_permission( $input, string $capability, string $param =
 		);
 	}
 
-	return true;
+	// read_post lets any logged-in user read a LearnDash essay.
+	return 'read_post' === $capability ? ewpa_check_essay_access( get_post( $post_id ) ) : true;
 }
 
 /**
@@ -279,11 +280,14 @@ function ewpa_check_post_permission( $input, string $capability, string $param =
  * content and excerpt hidden unless the user can edit the post. read_post
  * ignores post passwords, so every reader gated on it needs this check. The
  * abilities take no password input, so there is no "correct password" path.
+ * A revision has the text of its parent but not the password.
  *
  * @param object $post Post object.
  * @return bool True when the content and excerpt must not be returned.
  */
 function ewpa_is_content_protected( $post ): bool {
+	$post = ewpa_resolve_revision( $post );
+
 	return ! empty( $post->post_password ) && ! current_user_can( 'edit_post', $post->ID );
 }
 
@@ -416,40 +420,51 @@ function ewpa_resolve_listing_status( $requested ) {
  * know who is writing; here the writer is the administrator who connected the
  * agent for exactly that. Every lower role still needs an explicit grant.
  *
+ * ewpa_check_generic_meta() also refuses data whose dedicated ability is off.
+ *
  * @param int      $post_id  Post that receives the meta.
  * @param string   $key      Meta key.
  * @param string[] $denylist Keys that are never writable.
  * @return true|WP_Error
  */
 function ewpa_check_meta_write( int $post_id, string $key, array $denylist = array() ) {
-	if ( in_array( $key, $denylist, true ) ) {
-		return new WP_Error(
-			'blocked_key',
-			sprintf(
-				/* translators: %s: meta key */
-				__( 'The meta key "%s" is reserved by WordPress and cannot be written.', 'enable-abilities-for-mcp' ),
-				$key
-			)
-		);
+	// update_post_meta() unslashes the key, so it would write a different key from the one checked here.
+	if ( false !== strpos( $key, '\\' ) ) {
+		return new WP_Error( 'blocked_key', __( 'Meta keys cannot contain a backslash.', 'enable-abilities-for-mcp' ) );
 	}
 
-	if ( is_protected_meta( $key, 'post' ) ) {
-		$authorized = current_user_can( 'edit_post', $post_id )
-			&& ( current_user_can( 'edit_post_meta', $post_id, $key ) || current_user_can( 'manage_options' ) );
+	$spellings = ewpa_meta_key_spellings( $post_id, $key );
 
-		if ( ! $authorized ) {
+	foreach ( $spellings as $spelling ) {
+		if ( in_array( $spelling, $denylist, true ) ) {
 			return new WP_Error(
-				'protected_meta',
+				'blocked_key',
 				sprintf(
 					/* translators: %s: meta key */
-					__( 'The meta key "%s" is protected and you are not allowed to write it.', 'enable-abilities-for-mcp' ),
-					$key
+					__( 'The meta key "%s" is reserved by WordPress and cannot be written.', 'enable-abilities-for-mcp' ),
+					$spelling
 				)
 			);
 		}
+
+		if ( is_protected_meta( $spelling, 'post' ) ) {
+			$authorized = current_user_can( 'edit_post', $post_id )
+				&& ( current_user_can( 'edit_post_meta', $post_id, $spelling ) || current_user_can( 'manage_options' ) );
+
+			if ( ! $authorized ) {
+				return new WP_Error(
+					'protected_meta',
+					sprintf(
+						/* translators: %s: meta key */
+						__( 'The meta key "%s" is protected and you are not allowed to write it.', 'enable-abilities-for-mcp' ),
+						$spelling
+					)
+				);
+			}
+		}
 	}
 
-	return true;
+	return ewpa_check_generic_meta( $post_id, $spellings );
 }
 
 /**
@@ -2034,7 +2049,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/update-post',
 			array(
 				'label'               => __( 'Update Post', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Updates an existing post. Only the provided fields are modified, others remain unchanged.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Updates an existing post. Only the provided fields are modified, others remain unchanged. Block templates and menu items cannot be changed while their dedicated ability is off, and Elementor custom code never can.', 'enable-abilities-for-mcp' ),
 				'category'            => 'content-management',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -2130,6 +2145,11 @@ function ewpa_register_custom_abilities(): void {
 						$post_data['post_category'] = array_map( 'absint', (array) $input['categories'] );
 					}
 
+					$guard = ewpa_check_generic_update( $post, $post_data['post_status'] ?? '' );
+					if ( is_wp_error( $guard ) ) {
+						return $guard;
+					}
+
 					$result = wp_update_post( $post_data, true );
 					if ( is_wp_error( $result ) ) {
 						return $result;
@@ -2177,7 +2197,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/delete-post',
 			array(
 				'label'               => __( 'Delete Post', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Sends a post to trash or permanently deletes it. Defaults to trash.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Moves a post, page or other item to the trash. It never deletes permanently: force_delete is refused, and so are items that cannot go to the trash or are already in it. Delete those in wp-admin.', 'enable-abilities-for-mcp' ),
 				'category'            => 'content-management',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -2189,7 +2209,7 @@ function ewpa_register_custom_abilities(): void {
 						),
 						'force_delete' => array(
 							'type'        => 'boolean',
-							'description' => 'true = permanently delete, false = trash',
+							'description' => 'Not allowed. Any value other than false is refused: this ability only uses the trash.',
 							'default'     => false,
 						),
 					),
@@ -2215,18 +2235,15 @@ function ewpa_register_custom_abilities(): void {
 						return new WP_Error( 'forbidden', 'You do not have permission to delete this post.' );
 					}
 
-					$force  = ! empty( $input['force_delete'] );
-					$result = wp_delete_post( $post_id, $force );
-
-					if ( ! $result ) {
-						return new WP_Error( 'delete_failed', 'Could not delete the post.' );
+					$trashed = ewpa_trash_post( $post, $input['force_delete'] ?? false );
+					if ( is_wp_error( $trashed ) ) {
+						return $trashed;
 					}
 
-					$action = $force ? 'permanently deleted' : 'sent to trash';
 					return array(
 						'post_id' => $post_id,
 						'deleted' => true,
-						'message' => "Post {$action} successfully.",
+						'message' => 'Post sent to trash successfully.',
 					);
 				},
 				'meta'                => array(
@@ -2966,7 +2983,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/duplicate-post',
 			array(
 				'label'               => __( 'Duplicate Post / Page / CPT', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Creates an exact copy of any post, page, or custom post type item — including all post meta (ACF, SEO, featured image) and taxonomy terms. The duplicate is saved as draft by default. Returns the new post ID and edit URL.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Creates an exact copy of any post, page, or custom post type item — including all post meta (ACF, SEO, featured image) and taxonomy terms. The duplicate is saved as draft by default. Returns the new post ID and edit URL. Block templates and menu items cannot be duplicated while their dedicated ability is off, and Elementor custom code never can.', 'enable-abilities-for-mcp' ),
 				'category'            => 'content-management',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -3008,12 +3025,20 @@ function ewpa_register_custom_abilities(): void {
 					if ( ! current_user_can( 'read_post', $post_id ) ) {
 						return new WP_Error( 'forbidden', __( 'You do not have permission to read this post.', 'enable-abilities-for-mcp' ) );
 					}
+					$essay_check = ewpa_check_essay_access( $post );
+					if ( is_wp_error( $essay_check ) ) {
+						return $essay_check;
+					}
 					// read_post ignores post passwords: copying a protected post would hand its content to the caller.
 					if ( ewpa_is_content_protected( $post ) ) {
 						return new WP_Error( 'forbidden', __( 'This post is password-protected. Only users who can edit it can duplicate it.', 'enable-abilities-for-mcp' ) );
 					}
 					if ( ! ewpa_user_can_for_type( $post->post_type, 'create_posts' ) ) {
 						return new WP_Error( 'forbidden', __( 'You do not have permission to create items of this type.', 'enable-abilities-for-mcp' ) );
+					}
+					$guard = ewpa_check_generic_write( $post->post_type, 'create' );
+					if ( is_wp_error( $guard ) ) {
+						return $guard;
 					}
 
 					$title      = isset( $input['title'] ) ? sanitize_text_field( $input['title'] ) : $post->post_title . ' (Copy)';
@@ -3156,7 +3181,7 @@ function ewpa_register_custom_abilities(): void {
 					),
 				),
 				'permission_callback' => function ( $input ) {
-					return ewpa_check_post_permission( $input, 'edit_post' );
+					return ewpa_check_post_editor_read( $input );
 				},
 				'execute_callback'    => function ( $input ) {
 					$post_id = absint( $input['post_id'] );
@@ -3633,7 +3658,7 @@ function ewpa_register_custom_abilities(): void {
 					),
 				),
 				'permission_callback' => function ( $input ) {
-					return ewpa_check_post_permission( $input, 'edit_post' );
+					return ewpa_check_post_editor_read( $input );
 				},
 				'execute_callback'    => function ( $input ) {
 					$post_id = absint( $input['post_id'] );
@@ -3951,6 +3976,10 @@ function ewpa_register_custom_abilities(): void {
 					if ( ! current_user_can( 'edit_post', $post_id ) ) {
 						return new WP_Error( 'forbidden', 'You are not allowed to analyze this post.' );
 					}
+					$essay_check = ewpa_check_essay_access( $post );
+					if ( is_wp_error( $essay_check ) ) {
+						return $essay_check;
+					}
 					if ( ! defined( 'SEOPRESS_VERSION' ) ) {
 						return new WP_Error( 'seopress_inactive', 'SEOPress plugin is not active.' );
 					}
@@ -4090,7 +4119,7 @@ function ewpa_register_custom_abilities(): void {
 					),
 				),
 				'permission_callback' => function ( $input ) {
-					return ewpa_check_post_permission( $input, 'edit_post' );
+					return ewpa_check_post_editor_read( $input );
 				},
 				'execute_callback'    => function ( $input ) {
 					$post_id = absint( $input['post_id'] );
@@ -4962,7 +4991,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/search-replace',
 			array(
 				'label'               => __( 'Search and Replace', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Searches for text in a specific post content and replaces it with another. Useful for corrections and updates.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Searches for text in a specific post content and replaces it with another. Useful for corrections and updates. Block templates and menu items cannot be changed while their dedicated ability is off, and Elementor custom code never can.', 'enable-abilities-for-mcp' ),
 				'category'            => 'content-management',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -5001,6 +5030,10 @@ function ewpa_register_custom_abilities(): void {
 					}
 					if ( ! current_user_can( 'edit_post', $post_id ) ) {
 						return new WP_Error( 'forbidden', 'You do not have permission to edit this post.' );
+					}
+					$guard = ewpa_check_generic_update( $post );
+					if ( is_wp_error( $guard ) ) {
+						return $guard;
 					}
 
 					$search  = (string) $input['search'];
@@ -5091,7 +5124,7 @@ function ewpa_register_custom_abilities(): void {
 						$counts = wp_count_posts( $cpt_slug );
 						$custom_post_types[ $cpt_slug ] = array(
 							'label'     => $cpt_obj->label,
-							'published' => (int) $counts->publish,
+							'published' => ewpa_visible_published_count( $cpt_slug, $counts ),
 						);
 					}
 
@@ -5126,7 +5159,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/update-post-meta',
 			array(
 				'label'               => __( 'Update Post Meta', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Writes any post meta field by exact key. Use this when you know the exact meta key required by a specific SEO plugin or custom field (e.g. _genesis_title for The SEO Framework, _seopress_titles_title for SEOPress). Requires edit_post capability on the target post. Protected keys (leading underscore) require a site administrator, or an explicit authorization of that key for that user (register_post_meta auth_callback or the auth_post_meta_{key} filter).', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Writes any post meta field by exact key. Use this when you know the exact meta key required by a specific SEO plugin or custom field (e.g. _genesis_title for The SEO Framework, _seopress_titles_title for SEOPress). Requires edit_post capability on the target post. Protected keys (leading underscore) require a site administrator, or an explicit authorization of that key for that user (register_post_meta auth_callback or the auth_post_meta_{key} filter). Elementor page data (_elementor_* keys), block templates and menu items cannot be changed while their dedicated ability is off, and Elementor custom code never can.', 'enable-abilities-for-mcp' ),
 				'category'            => 'content-management',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -5186,7 +5219,7 @@ function ewpa_register_custom_abilities(): void {
 					}
 
 					// Protected keys (leading underscore, internal data) need an administrator or an explicit edit_post_meta grant.
-					$meta_check = ewpa_check_meta_write( $post_id, $meta_key );
+					$meta_check = ewpa_check_meta_write( $post_id, $meta_key, (array) $blocked );
 					if ( is_wp_error( $meta_check ) ) {
 						return $meta_check;
 					}
@@ -5253,7 +5286,7 @@ function ewpa_register_custom_abilities(): void {
 					),
 				),
 				'permission_callback' => function ( $input ) {
-					return ewpa_check_post_permission( $input, 'edit_post' );
+					return ewpa_check_post_editor_read( $input );
 				},
 				'execute_callback'    => function ( $input ) {
 					$post_id  = absint( $input['post_id'] );
@@ -5607,7 +5640,7 @@ function ewpa_register_custom_abilities(): void {
 							'hierarchical' => $cpt_obj->hierarchical,
 							'supports'     => array_keys( get_all_post_type_supports( $slug ) ),
 							'taxonomies'   => $taxonomies,
-							'count'        => isset( $counts->publish ) ? (int) $counts->publish : 0,
+							'count'        => ewpa_visible_published_count( $slug, $counts ),
 							'rest_base'    => $cpt_obj->rest_base ? $cpt_obj->rest_base : $slug,
 							'menu_icon'    => $cpt_obj->menu_icon ? $cpt_obj->menu_icon : '',
 						);
@@ -5788,7 +5821,7 @@ function ewpa_register_custom_abilities(): void {
 						}
 					}
 
-					$posts  = ewpa_filter_readable_posts( get_posts( $args ) );
+					$posts  = ewpa_get_readable_posts( $args );
 					$result = array();
 
 					foreach ( $posts as $p ) {
@@ -6079,6 +6112,10 @@ function ewpa_register_custom_abilities(): void {
 					if ( ! current_user_can( $cpt_obj->cap->create_posts ) ) {
 						return new WP_Error( 'forbidden', __( 'You do not have permission to create items of this type.', 'enable-abilities-for-mcp' ) );
 					}
+					$guard = ewpa_check_generic_write( $cpt_obj->name, 'create' );
+					if ( is_wp_error( $guard ) ) {
+						return $guard;
+					}
 
 					// Publishing needs the publish capability of this post type; without it the status is refused.
 					$allowed_statuses = array( 'draft', 'publish', 'pending', 'private' );
@@ -6279,6 +6316,10 @@ function ewpa_register_custom_abilities(): void {
 					if ( ! current_user_can( $cpt_obj->cap->edit_posts ) || ! current_user_can( 'edit_post', $post_id ) ) {
 						return new WP_Error( 'forbidden', __( 'You do not have permission to edit this item.', 'enable-abilities-for-mcp' ) );
 					}
+					$guard = ewpa_check_generic_update( $post );
+					if ( is_wp_error( $guard ) ) {
+						return $guard;
+					}
 
 					$post_data = array( 'ID' => $post_id );
 
@@ -6392,7 +6433,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/delete-cpt-item',
 			array(
 				'label'               => __( 'Delete CPT Item', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Deletes a custom post type item. By default moves to trash; use force_delete to permanently remove.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Moves a custom post type item to the trash. It never deletes permanently: force_delete is refused, and so are items that cannot go to the trash or are already in it. Delete those in wp-admin.', 'enable-abilities-for-mcp' ),
 				'category'            => 'cpt-management',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -6404,7 +6445,7 @@ function ewpa_register_custom_abilities(): void {
 						),
 						'force_delete' => array(
 							'type'        => 'boolean',
-							'description' => __( 'If true, permanently deletes instead of trashing (default false).', 'enable-abilities-for-mcp' ),
+							'description' => __( 'Not allowed. Any value other than false is refused: this ability only uses the trash.', 'enable-abilities-for-mcp' ),
 						),
 					),
 				),
@@ -6437,28 +6478,20 @@ function ewpa_register_custom_abilities(): void {
 						return new WP_Error( 'forbidden', __( 'You do not have permission to delete this item.', 'enable-abilities-for-mcp' ) );
 					}
 
-					$force  = ! empty( $input['force_delete'] );
-					$result = wp_delete_post( $post_id, $force );
-
-					if ( ! $result ) {
-						return new WP_Error( 'delete_failed', __( 'Failed to delete the item.', 'enable-abilities-for-mcp' ) );
+					$trashed = ewpa_trash_post( $post, $input['force_delete'] ?? false );
+					if ( is_wp_error( $trashed ) ) {
+						return $trashed;
 					}
 
 					return array(
 						'post_id'   => $post_id,
 						'post_type' => $cpt_obj->name,
 						'deleted'   => true,
-						'message'   => $force
-							? sprintf(
-								/* translators: %s: post type label */
-								__( '%s permanently deleted.', 'enable-abilities-for-mcp' ),
-								$cpt_obj->labels->singular_name
-							)
-							: sprintf(
-								/* translators: %s: post type label */
-								__( '%s moved to trash.', 'enable-abilities-for-mcp' ),
-								$cpt_obj->labels->singular_name
-							),
+						'message'   => sprintf(
+							/* translators: %s: post type label */
+							__( '%s moved to trash.', 'enable-abilities-for-mcp' ),
+							$cpt_obj->labels->singular_name
+						),
 					);
 				},
 				'meta'                => array(
@@ -6625,6 +6658,10 @@ function ewpa_register_custom_abilities(): void {
 
 					if ( ! current_user_can( 'edit_post', $post_id ) ) {
 						return new WP_Error( 'forbidden', __( 'You do not have permission to edit this item.', 'enable-abilities-for-mcp' ) );
+					}
+					$guard = ewpa_check_generic_update( $post );
+					if ( is_wp_error( $guard ) ) {
+						return $guard;
 					}
 
 					$taxonomy = sanitize_key( $input['taxonomy'] );
@@ -7955,7 +7992,7 @@ function ewpa_register_custom_abilities(): void {
 					$venue_data = array();
 					if ( $venue_id ) {
 						$venue_post = get_post( intval( $venue_id ) );
-						if ( $venue_post ) {
+						if ( $venue_post && ! ewpa_is_essay_hidden( $venue_post ) ) {
 							$venue_data = array(
 								'id'      => $venue_post->ID,
 								'name'    => $venue_post->post_title,
@@ -7975,7 +8012,7 @@ function ewpa_register_custom_abilities(): void {
 					$organizer_data = array();
 					if ( $organizer_id ) {
 						$org_post = get_post( intval( $organizer_id ) );
-						if ( $org_post ) {
+						if ( $org_post && ! ewpa_is_essay_hidden( $org_post ) ) {
 							$organizer_data = array(
 								'id'      => $org_post->ID,
 								'name'    => $org_post->post_title,
@@ -8473,7 +8510,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/create-post-translation',
 			array(
 				'label'               => __( 'Create Post Translation', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Creates the translation of an existing post in a target language and links it to the source post. Translate the source text yourself and pass the result in "title", "content" and "excerpt" — this ability does not call any translation service. Taxonomies, custom fields and the featured image are copied from the source; on Linguator AI the plugin\'s own duplication engine is used, so the result matches what its bulk translation screen produces. Fields left empty keep the source value. If a translation already exists in that language it is updated instead of duplicated, and only the fields you pass are changed. Use ewpa/list-languages to discover the available language slugs.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Creates the translation of an existing post in a target language and links it to the source post. Translate the source text yourself and pass the result in "title", "content" and "excerpt" — this ability does not call any translation service. Taxonomies, custom fields and the featured image are copied from the source; on Linguator AI the plugin\'s own duplication engine is used, so the result matches what its bulk translation screen produces. Fields left empty keep the source value. If a translation already exists in that language it is updated instead of duplicated, and only the fields you pass are changed. Copying a password-protected post needs permission to edit it. Use ewpa/list-languages to discover the available language slugs.', 'enable-abilities-for-mcp' ),
 				'category'            => 'multilanguage',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -9269,7 +9306,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/je-update-query',
 			array(
 				'label'               => __( 'Update JetEngine Query', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Updates an existing JetEngine Query Builder query by id — the missing counterpart to JetEngine\'s own native "Add Query" MCP tool, which has no edit equivalent. Only the provided fields are changed: name, query_type, and/or query_args (same shape JetEngine\'s own Add Query tool expects — WP_Query-style for posts/terms/users/comments, {"sql": "..."} for sql). Destructive — opt-in, disabled by default.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Updates an existing JetEngine Query Builder query by id — the missing counterpart to JetEngine\'s own native "Add Query" MCP tool, which has no edit equivalent. Only the provided fields are changed: name, query_type, and/or query_args (same shape JetEngine\'s own Add Query tool expects — WP_Query-style for posts/terms/users/comments). SQL queries cannot be changed, and other queries cannot be turned into SQL ones. Destructive — opt-in, disabled by default.', 'enable-abilities-for-mcp' ),
 				'category'            => 'jetengine-query-builder',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -9285,11 +9322,11 @@ function ewpa_register_custom_abilities(): void {
 						),
 						'query_type' => array(
 							'type'        => 'string',
-							'description' => __( 'New query type (e.g. posts, terms, users, comments, sql). Leave unset to keep the current type.', 'enable-abilities-for-mcp' ),
+							'description' => __( 'New query type (e.g. posts, terms, users, comments). sql is not allowed. Leave unset to keep the current type.', 'enable-abilities-for-mcp' ),
 						),
 						'query_args' => array(
 							'type'        => 'object',
-							'description' => __( 'Replacement arguments for the query type (WP_Query-style for posts/terms/users/comments, {"sql": "..."} for sql). Replaces the existing type-specific arguments entirely when provided.', 'enable-abilities-for-mcp' ),
+							'description' => __( 'Replacement arguments for the query type (WP_Query-style for posts/terms/users/comments). Replaces the existing type-specific arguments entirely when provided.', 'enable-abilities-for-mcp' ),
 						),
 					),
 				),
@@ -9323,6 +9360,11 @@ function ewpa_register_custom_abilities(): void {
 
 					if ( '' === $query_type ) {
 						return new WP_Error( 'invalid_type', __( 'Could not determine the query type — pass query_type explicitly.', 'enable-abilities-for-mcp' ) );
+					}
+
+					$type_check = ewpa_check_je_query_type( $current['query_type'] ?? '', $query_type );
+					if ( is_wp_error( $type_check ) ) {
+						return $type_check;
 					}
 
 					// Ensure JetEngine's MCP converter classes are loadable regardless
@@ -9621,7 +9663,7 @@ function ewpa_register_custom_abilities(): void {
 					),
 				),
 				'permission_callback' => function ( $input ) {
-					return ewpa_check_post_permission( $input, 'edit_post' );
+					return ewpa_check_post_editor_read( $input );
 				},
 				'execute_callback'    => function ( $input ) {
 					$post_id = absint( $input['post_id'] );
@@ -10319,7 +10361,7 @@ function ewpa_register_custom_abilities(): void {
 						),
 					),
 					'permission_callback' => function ( $input ) {
-						return ewpa_check_post_permission( $input, 'edit_post' );
+						return ewpa_check_post_editor_read( $input );
 					},
 					'execute_callback'    => function ( $input ) {
 						$post_id = absint( $input['post_id'] ?? 0 );
@@ -11726,10 +11768,11 @@ function ewpa_register_menu_abilities(): void {
 
 					$items = array();
 					foreach ( wp_get_nav_menu_items( $menu->term_id ) ?: array() as $item ) {
+						$hidden  = 'post_type' === $item->type && ewpa_is_essay_hidden( get_post( (int) $item->object_id ) );
 						$items[] = array(
 							'id'        => (int) $item->ID,
-							'title'     => $item->title,
-							'url'       => $item->url,
+							'title'     => $hidden ? '' : $item->title,
+							'url'       => $hidden ? '' : $item->url,
 							'type'      => $item->type,
 							'object'    => $item->object,
 							'object_id' => (int) $item->object_id,
@@ -11832,7 +11875,8 @@ function ewpa_register_menu_abilities(): void {
 						$args['menu-item-object-id'] = (int) $term->term_id;
 					} elseif ( post_type_exists( $object ) ) {
 						$post = get_post( (int) ( $input['object_id'] ?? 0 ) );
-						if ( ! $post || $post->post_type !== $object ) {
+						// The item shows the title of the linked post, so a hidden essay is refused.
+						if ( ! $post || $post->post_type !== $object || ewpa_is_essay_hidden( $post ) ) {
 							return new WP_Error( 'post_not_found', 'No published item of that post type with that object_id.' );
 						}
 						$args['menu-item-type']      = 'post_type';

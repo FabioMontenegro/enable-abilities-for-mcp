@@ -73,6 +73,7 @@ require_once EWPA_PLUGIN_DIR . 'includes/auth.php';
 require_once EWPA_PLUGIN_DIR . 'includes/admin.php';
 require_once EWPA_PLUGIN_DIR . 'includes/multilanguage.php';
 require_once EWPA_PLUGIN_DIR . 'includes/code-snippets.php';
+require_once EWPA_PLUGIN_DIR . 'includes/ability-guards.php';
 require_once EWPA_PLUGIN_DIR . 'includes/abilities.php';
 require_once EWPA_PLUGIN_DIR . 'includes/upload-links.php';
 require_once EWPA_PLUGIN_DIR . 'includes/comment-requests.php';
@@ -1326,7 +1327,7 @@ function ewpa_get_abilities_registry() {
 				),
 				'ewpa/delete-post'        => array(
 					'label' => __( 'Delete Post', 'enable-abilities-for-mcp' ),
-					'desc'  => __( 'Send a post to trash or permanently delete it.', 'enable-abilities-for-mcp' ),
+					'desc'  => __( 'Move a post, page or other item to the trash. Never deletes permanently.', 'enable-abilities-for-mcp' ),
 				),
 				'ewpa/create-category'    => array(
 					'label' => __( 'Create Category', 'enable-abilities-for-mcp' ),
@@ -1493,7 +1494,7 @@ function ewpa_get_abilities_registry() {
 				),
 				'ewpa/update-post-meta'   => array(
 					'label' => __( 'Update Post Meta', 'enable-abilities-for-mcp' ),
-					'desc'  => __( 'Write any post meta field by exact key. Requires edit_post capability on the target post.', 'enable-abilities-for-mcp' ),
+					'desc'  => __( 'Write any post meta field by exact key. Requires edit_post capability on the target post. Elementor page data needs Update Element to be on.', 'enable-abilities-for-mcp' ),
 				),
 				'ewpa/get-post-meta'      => array(
 					'label' => __( 'Get Post Meta', 'enable-abilities-for-mcp' ),
@@ -1675,7 +1676,7 @@ function ewpa_get_abilities_registry() {
 				),
 				'ewpa/delete-cpt-item'    => array(
 					'label' => __( 'Delete CPT Item', 'enable-abilities-for-mcp' ),
-					'desc'  => __( 'Send a CPT item to trash or permanently delete it.', 'enable-abilities-for-mcp' ),
+					'desc'  => __( 'Move a CPT item to the trash. Never deletes permanently.', 'enable-abilities-for-mcp' ),
 				),
 				'ewpa/get-cpt-taxonomies' => array(
 					'label' => __( 'Get CPT Taxonomies', 'enable-abilities-for-mcp' ),
@@ -1742,7 +1743,7 @@ function ewpa_get_abilities_registry() {
 				),
 				'ewpa/je-update-query' => array(
 					'label'   => __( 'Update Query', 'enable-abilities-for-mcp' ),
-					'desc'    => __( 'Update an existing query\'s name, type, or arguments. Destructive — opt-in required.', 'enable-abilities-for-mcp' ),
+					'desc'    => __( 'Update an existing query\'s name, type, or arguments. SQL queries cannot be changed. Destructive — opt-in required.', 'enable-abilities-for-mcp' ),
 					'default' => false,
 				),
 			),

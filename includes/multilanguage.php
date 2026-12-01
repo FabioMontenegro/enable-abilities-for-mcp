@@ -146,7 +146,8 @@ function ewpa_check_listing_status( string $status, string $post_type ) {
  * Keeps only the posts the current user may read.
  *
  * WP_Query's "perm" => "readable" covers private statuses; this also drops
- * drafts and pending items that belong to other authors.
+ * drafts and pending items that belong to other authors, and LearnDash essays
+ * the user must not see.
  *
  * @param array $posts Post objects.
  * @return array
@@ -156,7 +157,7 @@ function ewpa_filter_readable_posts( array $posts ): array {
 		array_filter(
 			$posts,
 			function ( $post ) {
-				return current_user_can( 'read_post', $post->ID );
+				return current_user_can( 'read_post', $post->ID ) && ! ewpa_is_essay_hidden( $post );
 			}
 		)
 	);
@@ -822,7 +823,7 @@ function ewpa_multilanguage_get_post_translations( int $post_id ) {
 		}
 		// Reading the source does not grant reading its translations: another
 		// author's draft would give away its title and status.
-		if ( ! current_user_can( 'read_post', $translated_id ) ) {
+		if ( ! current_user_can( 'read_post', $translated_id ) || ewpa_is_essay_hidden( $translated_post ) ) {
 			continue;
 		}
 		$result[] = array(
@@ -899,6 +900,10 @@ function ewpa_multilanguage_create_post_translation( int $source_id, string $tar
 	if ( ! current_user_can( 'read_post', $source_id ) ) {
 		return ewpa_multilanguage_error( 'forbidden', __( 'You do not have permission to read this post.', 'enable-abilities-for-mcp' ) );
 	}
+	$essay_check = ewpa_check_essay_access( get_post( $source_id ) );
+	if ( $essay_check instanceof WP_Error ) {
+		return $essay_check;
+	}
 
 	$target = ewpa_sanitize_language_slug( $target_language );
 	if ( '' === $target ) {
@@ -948,6 +953,16 @@ function ewpa_multilanguage_create_post_translation( int $source_id, string $tar
 	$source_post = get_post( $source_id );
 	if ( ! ewpa_user_can_for_type( (string) $source_post->post_type, 'create_posts' ) ) {
 		return ewpa_multilanguage_error( 'forbidden', __( 'You do not have permission to create items of this type.', 'enable-abilities-for-mcp' ) );
+	}
+
+	// Every backend copies text, meta and terms, even when all the texts are supplied,
+	// and read_post ignores passwords. Checked here, before any of them runs.
+	if ( ewpa_is_content_protected( $source_post ) ) {
+		return ewpa_multilanguage_error( 'forbidden', __( 'This post is password-protected. Only users who can edit it can translate it.', 'enable-abilities-for-mcp' ) );
+	}
+	$guard = ewpa_check_generic_write( (string) ewpa_resolve_revision( $source_post )->post_type, 'create' );
+	if ( $guard instanceof WP_Error ) {
+		return $guard;
 	}
 
 	if ( 'linguator' === $plugin ) {
@@ -1007,6 +1022,10 @@ function ewpa_multilanguage_update_post_translation( int $source_id, int $transl
 		&& get_post_status( $translated_id ) !== $fields['post_status']
 		&& ! current_user_can( 'publish_post', $translated_id ) ) {
 		return ewpa_publish_forbidden_error( (string) $fields['post_status'] );
+	}
+	$guard = ewpa_check_generic_update( get_post( $translated_id ), (string) ( $fields['post_status'] ?? '' ) );
+	if ( $guard instanceof WP_Error ) {
+		return $guard;
 	}
 
 	if ( ! empty( $fields ) ) {

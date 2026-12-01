@@ -210,6 +210,7 @@ function ewpa_register_ability_with_log( $name, $args ) {
 	$GLOBALS['ewpa_registered'][ $name ] = $args;
 }
 
+require dirname( __DIR__ ) . '/includes/ability-guards.php';
 require dirname( __DIR__ ) . '/includes/abilities.php';
 
 /*

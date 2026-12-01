@@ -16,6 +16,8 @@ if ( isset( $argv[1] ) && '--case' === $argv[1] ) {
 	define( 'EWPA_TESTING', true );
 	ewpa_bootstrap_case( $argv[2] ?? '' );
 	require dirname( __DIR__ ) . '/includes/multilanguage.php';
+	require dirname( __DIR__ ) . '/includes/ability-guards.php';
+	require dirname( __DIR__ ) . '/includes/abilities.php';
 	ewpa_run_case( $argv[2] ?? '' );
 	exit( 0 );
 }
@@ -84,6 +86,11 @@ $cases = array(
 	'post_translations_omit_translations_the_user_cannot_read',
 	'post_translations_list_readable_translations',
 	'linguator_translation_refuses_publish_without_publish_capability',
+	'polylang_refuses_protected_source',
+	'wpml_refuses_protected_source',
+	'linguator_refuses_protected_source',
+	'linguator_refuses_protected_source_without_sync',
+	'linguator_translates_protected_source_when_editable',
 );
 
 $failures = 0;
@@ -228,11 +235,11 @@ function ewpa_bootstrap_case( string $case ): void {
 	$GLOBALS['ewpa_added_post_meta']             = array();
 	$GLOBALS['ewpa_added_term_meta']             = array();
 
-	if ( in_array( $case, array( 'detects_polylang', 'keeps_polylang_precedence_over_linguator', 'creates_polylang_translation_by_duplicating', 'creates_polylang_term_translation_by_duplicating', 'preserves_backslashes_when_copying_source_content', 'preserves_backslashes_in_translated_content', 'preserves_backslashes_when_updating_existing_translation', 'preserves_backslashes_in_copied_post_meta', 'preserves_backslashes_in_copied_term_meta', 'preserves_backslashes_in_duplicated_term', 'lists_polylang_languages_with_term_ids', 'links_polylang_post_translation_assigning_language', 'reports_polylang_post_link_that_did_not_persist', 'links_polylang_term_translation_assigning_language', 'reports_polylang_term_link_that_did_not_persist', 'copies_post_language_without_translation_group', 'refuses_translation_when_source_is_not_readable', 'refuses_translation_into_a_type_the_user_cannot_create', 'refuses_to_overwrite_a_translation_the_user_cannot_edit', 'refuses_publishing_an_existing_translation_without_publish_capability', 'translation_refuses_publish_without_publish_capability', 'translation_belongs_to_current_user_without_edit_others', 'translation_keeps_source_author_with_edit_others', 'translation_skips_protected_meta_when_source_is_not_editable', 'post_translations_omit_translations_the_user_cannot_read', 'post_translations_list_readable_translations' ), true ) ) {
+	if ( in_array( $case, array( 'polylang_refuses_protected_source', 'detects_polylang', 'keeps_polylang_precedence_over_linguator', 'creates_polylang_translation_by_duplicating', 'creates_polylang_term_translation_by_duplicating', 'preserves_backslashes_when_copying_source_content', 'preserves_backslashes_in_translated_content', 'preserves_backslashes_when_updating_existing_translation', 'preserves_backslashes_in_copied_post_meta', 'preserves_backslashes_in_copied_term_meta', 'preserves_backslashes_in_duplicated_term', 'lists_polylang_languages_with_term_ids', 'links_polylang_post_translation_assigning_language', 'reports_polylang_post_link_that_did_not_persist', 'links_polylang_term_translation_assigning_language', 'reports_polylang_term_link_that_did_not_persist', 'copies_post_language_without_translation_group', 'refuses_translation_when_source_is_not_readable', 'refuses_translation_into_a_type_the_user_cannot_create', 'refuses_to_overwrite_a_translation_the_user_cannot_edit', 'refuses_publishing_an_existing_translation_without_publish_capability', 'translation_refuses_publish_without_publish_capability', 'translation_belongs_to_current_user_without_edit_others', 'translation_keeps_source_author_with_edit_others', 'translation_skips_protected_meta_when_source_is_not_editable', 'post_translations_omit_translations_the_user_cannot_read', 'post_translations_list_readable_translations' ), true ) ) {
 		require_once __DIR__ . '/doubles/polylang.php';
 	}
 
-	if ( in_array( $case, array( 'detects_wpml', 'keeps_wpml_precedence_over_linguator', 'lists_wpml_languages' ), true ) ) {
+	if ( in_array( $case, array( 'wpml_refuses_protected_source', 'detects_wpml', 'keeps_wpml_precedence_over_linguator', 'lists_wpml_languages' ), true ) ) {
 		define( 'ICL_SITEPRESS_VERSION', '4.6.0' );
 	}
 
@@ -246,7 +253,7 @@ function ewpa_bootstrap_case( string $case ): void {
 		$runtime = (object) array( 'model' => new Ewpa_Fake_Linguator_Model() );
 
 		// The sync module is only loaded by Linguator when languages exist.
-		if ( ! in_array( $case, array( 'creates_translation_by_duplicating_when_sync_is_unavailable' ), true ) ) {
+		if ( ! in_array( $case, array( 'creates_translation_by_duplicating_when_sync_is_unavailable', 'linguator_refuses_protected_source_without_sync' ), true ) ) {
 			$runtime->sync = (object) array( 'taxonomies' => null );
 		}
 
@@ -301,6 +308,10 @@ function ewpa_bootstrap_case( string $case ): void {
 		);
 	}
 
+	if ( false !== strpos( $case, 'protected_source' ) ) {
+		$GLOBALS['ewpa_posts'][10]->post_password = 'secret';
+		$GLOBALS['ewpa_denied_caps']              = false !== strpos( $case, 'refuses' ) ? array( 'edit_post:10' ) : array();
+	}
 	if ( 'refuses_translation_when_source_is_not_readable' === $case ) {
 		$GLOBALS['ewpa_denied_caps'] = array( 'read_post:10' );
 	}
@@ -613,6 +624,28 @@ function ewpa_run_case( string $case ): void {
 			$kept = $GLOBALS['ewpa_post_meta'][ $result['post_id'] ] ?? array();
 			ewpa_assert_same( true, isset( $kept['_elementor_data'] ) );
 			ewpa_assert_same( array( 'Public subtitle' ), $kept['subtitle'] ?? null );
+			break;
+		case 'polylang_refuses_protected_source':
+		case 'wpml_refuses_protected_source':
+		case 'linguator_refuses_protected_source':
+		case 'linguator_refuses_protected_source_without_sync':
+			$result = ewpa_multilanguage_create_post_translation(
+				10,
+				'it',
+				array(
+					'title'   => 'Ciao',
+					'content' => 'Mondo',
+				)
+			);
+			ewpa_assert_true( $result instanceof WP_Error );
+			ewpa_assert_same( 'forbidden', $result->get_error_code() );
+			ewpa_assert_same( array(), $GLOBALS['ewpa_inserted_posts'] );
+			ewpa_assert_same( array(), $GLOBALS['ewpa_copied_posts'] );
+			break;
+		case 'linguator_translates_protected_source_when_editable':
+			$result = ewpa_multilanguage_create_post_translation( 10, 'it', array( 'title' => 'Ciao' ) );
+			ewpa_assert_true( ! $result instanceof WP_Error, ewpa_describe( $result ) );
+			ewpa_assert_same( true, $result['created'] );
 			break;
 		case 'linguator_translation_refuses_publish_without_publish_capability':
 			$result = ewpa_multilanguage_create_post_translation( 10, 'it', array( 'status' => 'publish' ) );
@@ -1120,6 +1153,10 @@ function wp_list_pluck( $list, $field ) {
 function has_filter( $hook ) {
 	return 'wpml_active_languages' === $hook;
 }
+
+function add_action( ...$args ) {}
+
+function add_filter( ...$args ) {}
 
 function apply_filters( $hook, $value, ...$args ) {
 	if ( 'wpml_active_languages' === $hook ) {
