@@ -7675,7 +7675,7 @@ function ewpa_register_custom_abilities(): void {
 			array(
 				'label'               => __( 'Update WooCommerce order status', 'enable-abilities-for-mcp' ),
 				'category'            => 'woocommerce',
-				'description'         => __( 'Changes the status of a WooCommerce order and optionally adds a note. HPOS-compatible.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Asks for a status change on a WooCommerce order, with an optional note. Nothing changes right away: it files a request that a person who can edit the order must confirm in wp-admin. Share the returned confirm_url with them. Refunds, trashed orders and unfinished checkouts are not supported. HPOS-compatible.', 'enable-abilities-for-mcp' ),
 				'input_schema'        => array(
 					'type'       => 'object',
 					'properties' => array(
@@ -7685,11 +7685,11 @@ function ewpa_register_custom_abilities(): void {
 						),
 						'status'   => array(
 							'type'        => 'string',
-							'description' => __( 'New status: pending, processing, on-hold, completed, cancelled, refunded, failed.', 'enable-abilities-for-mcp' ),
+							'description' => __( 'Requested status, with or without the wc- prefix: pending, processing, on-hold, completed, cancelled, refunded, failed, or a custom status of the store.', 'enable-abilities-for-mcp' ),
 						),
 						'note'     => array(
 							'type'        => 'string',
-							'description' => __( 'Optional note to add to the order.', 'enable-abilities-for-mcp' ),
+							'description' => __( 'Optional note to add to the order if the request is approved.', 'enable-abilities-for-mcp' ),
 						),
 					),
 					'required'   => array( 'order_id', 'status' ),
@@ -7698,29 +7698,12 @@ function ewpa_register_custom_abilities(): void {
 					return current_user_can( 'edit_shop_orders' );
 				},
 				'execute_callback'    => function ( $args ) {
-					$order_id = intval( $args['order_id'] );
-					$order    = wc_get_order( $order_id );
-
-					if ( ! $order ) {
-						return new WP_Error( 'not_found', __( 'Order not found.', 'enable-abilities-for-mcp' ), array( 'status' => 404 ) );
-					}
-
-					$valid_statuses = array_keys( wc_get_order_statuses() );
-					$new_status     = sanitize_text_field( $args['status'] );
-					$prefixed       = 'wc-' . $new_status;
-
-					if ( ! in_array( $prefixed, $valid_statuses, true ) && ! in_array( $new_status, $valid_statuses, true ) ) {
-						return new WP_Error( 'invalid_status', __( 'Invalid order status.', 'enable-abilities-for-mcp' ), array( 'status' => 400 ) );
-					}
-
-					$old_status = $order->get_status();
-					$order->update_status( $new_status, isset( $args['note'] ) ? sanitize_textarea_field( $args['note'] ) : '' );
-
-					return array(
-						'order_id'   => $order->get_id(),
-						'old_status' => $old_status,
-						'new_status' => $order->get_status(),
-						'message'    => __( 'Order status updated.', 'enable-abilities-for-mcp' ),
+					// Never changes the order: a person has to confirm the request in wp-admin.
+					return ewpa_order_request_submit(
+						intval( $args['order_id'] ),
+						sanitize_text_field( $args['status'] ),
+						isset( $args['note'] ) ? sanitize_textarea_field( $args['note'] ) : '',
+						get_current_user_id()
 					);
 				},
 				'meta'                => array(

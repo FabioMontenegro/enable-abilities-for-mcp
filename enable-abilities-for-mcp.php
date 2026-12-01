@@ -76,6 +76,7 @@ require_once EWPA_PLUGIN_DIR . 'includes/code-snippets.php';
 require_once EWPA_PLUGIN_DIR . 'includes/abilities.php';
 require_once EWPA_PLUGIN_DIR . 'includes/upload-links.php';
 require_once EWPA_PLUGIN_DIR . 'includes/comment-requests.php';
+require_once EWPA_PLUGIN_DIR . 'includes/order-requests.php';
 require_once EWPA_PLUGIN_DIR . 'includes/thirdparty.php';
 require_once EWPA_PLUGIN_DIR . 'includes/oauth-connectors.php';
 require_once EWPA_PLUGIN_DIR . 'includes/oauth-sessions.php';
@@ -1613,7 +1614,7 @@ function ewpa_get_abilities_registry() {
 				),
 				'ewpa/wc-update-order-status' => array(
 					'label' => __( 'Update Order Status', 'enable-abilities-for-mcp' ),
-					'desc'  => __( 'Change the status of an order (e.g., pending → processing → completed) with an optional note.', 'enable-abilities-for-mcp' ),
+					'desc'  => __( 'Ask for an order status change (e.g., pending → processing → completed) with an optional note. Nothing changes until someone who can edit the order confirms it under WooCommerce > MCP Requests.', 'enable-abilities-for-mcp' ),
 				),
 				'ewpa/wc-get-customers'       => array(
 					'label' => __( 'Get Customers', 'enable-abilities-for-mcp' ),
