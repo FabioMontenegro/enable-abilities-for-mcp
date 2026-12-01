@@ -1648,7 +1648,7 @@ function ewpa_register_custom_abilities(): void {
 							'comment_content'  => $comment->comment_content,
 							'comment_date'     => $comment->comment_date,
 							'comment_post_ID'  => (int) $comment->comment_post_ID,
-							'post_title'       => get_the_title( $comment->comment_post_ID ),
+							'post_title'       => ewpa_is_essay_hidden( get_post( (int) $comment->comment_post_ID ) ) ? '' : get_the_title( $comment->comment_post_ID ),
 							'comment_approved' => $comment->comment_approved,
 						);
 					}
@@ -6316,7 +6316,7 @@ function ewpa_register_custom_abilities(): void {
 					if ( ! current_user_can( $cpt_obj->cap->edit_posts ) || ! current_user_can( 'edit_post', $post_id ) ) {
 						return new WP_Error( 'forbidden', __( 'You do not have permission to edit this item.', 'enable-abilities-for-mcp' ) );
 					}
-					$guard = ewpa_check_generic_update( $post );
+					$guard = ewpa_check_generic_update( $post, (string) ( $input['status'] ?? '' ) );
 					if ( is_wp_error( $guard ) ) {
 						return $guard;
 					}

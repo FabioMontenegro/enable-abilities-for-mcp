@@ -110,27 +110,34 @@ function ewpa_trash_post( $post, $force_delete = false ) {
  *
  * Built-in types are listed one by one because the rest (revisions, fonts,
  * custom CSS and others) have no trash to restore an item from. Custom types use
- * the standard one. With WooCommerce HPOS an order is stored outside wp_posts,
- * so trashing its post would not trash the order.
+ * the standard one. Orders are refused: without HPOS, trashing one changes its
+ * status without the human confirmation, and with HPOS it would only trash the
+ * post and not the order.
  *
  * @param object $post Post object.
  * @return bool
  */
 function ewpa_post_supports_trash( $post ): bool {
 	$type = get_post_type_object( $post->post_type );
-	if ( ! $type || 'shop_order_placehold' === $post->post_type ) {
+	if ( ! $type || ewpa_is_order_post_type( $post->post_type ) ) {
 		return false;
 	}
 	if ( ! empty( $type->_builtin ) ) {
 		return in_array( $post->post_type, array( 'post', 'page', 'attachment', 'wp_block', 'wp_navigation', 'wp_template', 'wp_template_part' ), true );
 	}
 
-	$order_util = 'Automattic\WooCommerce\Utilities\OrderUtil';
+	return true;
+}
 
-	return ! ( function_exists( 'wc_get_order_types' )
-		&& in_array( $post->post_type, wc_get_order_types(), true )
-		&& is_callable( array( $order_util, 'custom_orders_table_usage_is_enabled' ) )
-		&& $order_util::custom_orders_table_usage_is_enabled() );
+/**
+ * Tells whether a post type stores WooCommerce orders, refunds or similar.
+ *
+ * @param string $post_type Post type slug.
+ * @return bool
+ */
+function ewpa_is_order_post_type( string $post_type ): bool {
+	return in_array( $post_type, array( 'shop_order', 'shop_order_refund', 'shop_order_placehold' ), true )
+		|| ( function_exists( 'wc_get_order_types' ) && in_array( $post_type, wc_get_order_types(), true ) );
 }
 
 /*
@@ -342,6 +349,11 @@ function ewpa_check_generic_update( $post, string $status = '' ) {
 	// Menus show published items only, so any other status takes the item off the site.
 	if ( true === $check && 'nav_menu_item' === $target->post_type && ! in_array( $status, array( '', 'publish', $post->post_status ), true ) ) {
 		$check = ewpa_check_generic_write( 'nav_menu_item', 'remove' );
+	}
+
+	// Without HPOS the post status is the order status, which only changes with human confirmation.
+	if ( true === $check && ewpa_is_order_post_type( $target->post_type ) && ! in_array( $status, array( '', $post->post_status ), true ) ) {
+		$check = new WP_Error( 'order_status_not_allowed', __( 'This ability cannot change the status of an order. Use ewpa/wc-update-order-status, which asks a person to confirm the change, or edit the order in wp-admin.', 'enable-abilities-for-mcp' ) );
 	}
 
 	return $check;

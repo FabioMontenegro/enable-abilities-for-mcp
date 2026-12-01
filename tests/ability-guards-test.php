@@ -300,6 +300,10 @@ function get_the_title( $post_id ) {
 	return $post ? $post->post_title : '';
 }
 
+function get_comments( $args = array() ) {
+	return $GLOBALS['ewpa_comments'] ?? array();
+}
+
 function get_permalink( $post_id ) {
 	return 'https://example.test/' . ( get_post( $post_id )->post_name ?? '' );
 }
@@ -977,9 +981,57 @@ ewpa_reset();
 $result = ewpa_run( 'delete-post', array( 'post_id' => 20 ) );
 ewpa_check( 's3_template_goes_to_the_trash', true === ( $result['deleted'] ?? null ) && 'trash' === ( $GLOBALS['ewpa_db'][20]['post_status'] ?? '' ) );
 
+// Without HPOS an order is its post, so these would change its status without the human confirmation.
 ewpa_reset();
-$result = ewpa_run( 'delete-post', array( 'post_id' => 30 ) );
-ewpa_check( 's3_order_goes_to_the_trash_without_hpos', true === ( $result['deleted'] ?? null ) && 'trash' === ( $GLOBALS['ewpa_db'][30]['post_status'] ?? '' ) );
+ewpa_check_not_deleted( 's2_order_cannot_be_trashed_without_hpos', 'delete-post', 30, 'trash_not_supported' );
+foreach ( array( 'draft', 'pending', 'private' ) as $ewpa_status ) {
+	ewpa_reset();
+	$result = ewpa_run( 'update-post', array( 'post_id' => 30, 'title' => 'New', 'status' => $ewpa_status ) );
+	ewpa_check( "s2_update_post_cannot_set_an_order_to_{$ewpa_status}", ewpa_unchanged() && ewpa_is_error( $result, 'order_status_not_allowed', 'ewpa/wc-update-order-status' ) );
+}
+ewpa_reset();
+$result = ewpa_run( 'update-post', array( 'post_id' => 30, 'title' => 'New title' ) );
+ewpa_check( 's2_update_post_without_a_status_still_works_on_an_order', ! is_wp_error( $result ) && 'New title' === $GLOBALS['ewpa_db'][30]['post_title'] && 'publish' === $GLOBALS['ewpa_db'][30]['post_status'] );
+ewpa_reset();
+$result = ewpa_run( 'update-post', array( 'post_id' => 10, 'status' => 'draft' ) );
+ewpa_check( 's2_update_post_still_changes_the_status_of_a_post', ! is_wp_error( $result ) && 'draft' === $GLOBALS['ewpa_db'][10]['post_status'] );
+
+// A site can open private types to the CPT abilities with a filter.
+$ewpa_allow_orders = static function ( $types ) {
+	return array_merge( $types, array( 'shop_order' ) );
+};
+ewpa_reset();
+$GLOBALS['ewpa_hooks']['ewpa_manageable_private_post_types'] = array( $ewpa_allow_orders );
+$result = ewpa_run( 'update-cpt-item', array( 'post_id' => 30, 'status' => 'draft' ) );
+ewpa_check( 's2_update_cpt_item_cannot_change_an_order_status', ewpa_unchanged() && ewpa_is_error( $result, 'order_status_not_allowed' ) );
+ewpa_reset();
+$GLOBALS['ewpa_hooks']['ewpa_manageable_private_post_types'] = array( $ewpa_allow_orders );
+$result = ewpa_run( 'delete-cpt-item', array( 'post_id' => 30 ) );
+ewpa_check( 's2_delete_cpt_item_cannot_trash_an_order', ewpa_unchanged() && ewpa_is_error( $result, 'trash_not_supported' ) );
+ewpa_reset();
+$result = ewpa_run( 'update-cpt-item', array( 'post_id' => 12, 'status' => 'draft' ) );
+ewpa_check( 's2_update_cpt_item_still_changes_other_statuses', ! is_wp_error( $result ) && 'draft' === $GLOBALS['ewpa_db'][12]['post_status'] );
+
+// Comments on an essay must not reveal its title. Leader 5 may read essay 40, but not 42.
+foreach ( array( array( 1, 42, 'A secret essay' ), array( 2, 42, '' ), array( 5, 42, '' ), array( 5, 40, 'M own essay' ) ) as list( $ewpa_reader, $ewpa_essay, $ewpa_title ) ) {
+	ewpa_reset();
+	ewpa_login( $ewpa_reader );
+	$GLOBALS['ewpa_caps'][]   = 'moderate_comments';
+	$GLOBALS['ewpa_comments'] = array();
+	foreach ( array( $ewpa_essay, 10 ) as $ewpa_post_id ) {
+		$GLOBALS['ewpa_comments'][] = (object) array(
+			'comment_ID'       => $ewpa_post_id,
+			'comment_post_ID'  => $ewpa_post_id,
+			'comment_author'   => 'Visitor',
+			'comment_content'  => 'Text',
+			'comment_date'     => '2026-01-01 00:00:00',
+			'comment_approved' => '1',
+		);
+	}
+	$result = ewpa_run( 'get-comments' );
+	ewpa_check( "s4a_get_comments_title_of_essay_{$ewpa_essay}_for_user_{$ewpa_reader}", is_array( $result ) && $ewpa_title === $result[0]['post_title'] && 'Text' === $result[0]['comment_content'] );
+	ewpa_check( "s4a_get_comments_keeps_other_titles_with_essay_{$ewpa_essay}_for_user_{$ewpa_reader}", is_array( $result ) && 'Title 10' === $result[1]['post_title'] );
+}
 
 ewpa_reset();
 ewpa_check_not_deleted( 's3_post_already_in_the_trash_is_kept', 'delete-post', 14, 'already_trashed' );
