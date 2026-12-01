@@ -75,6 +75,7 @@ require_once EWPA_PLUGIN_DIR . 'includes/multilanguage.php';
 require_once EWPA_PLUGIN_DIR . 'includes/code-snippets.php';
 require_once EWPA_PLUGIN_DIR . 'includes/abilities.php';
 require_once EWPA_PLUGIN_DIR . 'includes/upload-links.php';
+require_once EWPA_PLUGIN_DIR . 'includes/comment-requests.php';
 require_once EWPA_PLUGIN_DIR . 'includes/thirdparty.php';
 require_once EWPA_PLUGIN_DIR . 'includes/oauth-connectors.php';
 require_once EWPA_PLUGIN_DIR . 'includes/oauth-sessions.php';
@@ -1340,15 +1341,15 @@ function ewpa_get_abilities_registry() {
 				),
 				'ewpa/moderate-comment'   => array(
 					'label' => __( 'Moderate Comment', 'enable-abilities-for-mcp' ),
-					'desc'  => __( 'Change comment status: approve, hold, spam, or trash.', 'enable-abilities-for-mcp' ),
+					'desc'  => __( 'Hold, spam, or trash comments. Approving one needs human confirmation in wp-admin.', 'enable-abilities-for-mcp' ),
 				),
 				'ewpa/reply-comment'      => array(
 					'label' => __( 'Reply to Comment', 'enable-abilities-for-mcp' ),
-					'desc'  => __( 'Reply to an existing comment as the authenticated user.', 'enable-abilities-for-mcp' ),
+					'desc'  => __( 'Propose a reply as the authenticated user. Publishing it needs human confirmation in wp-admin.', 'enable-abilities-for-mcp' ),
 				),
 				'ewpa/update-comment'     => array(
 					'label' => __( 'Update Comment', 'enable-abilities-for-mcp' ),
-					'desc'  => __( 'Update content, author name, email, or WordPress user of an existing comment.', 'enable-abilities-for-mcp' ),
+					'desc'  => __( 'Propose changes to the content, author name, email, or WordPress user of a comment. Applying them needs human confirmation in wp-admin.', 'enable-abilities-for-mcp' ),
 				),
 				'ewpa/upload-image'       => array(
 					'label' => __( 'Upload Image from URL', 'enable-abilities-for-mcp' ),

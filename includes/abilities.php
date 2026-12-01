@@ -2437,7 +2437,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/moderate-comment',
 			array(
 				'label'               => __( 'Moderate Comment', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Changes a comment status: approve, hold, mark as spam, or send to trash.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Puts a comment on hold, marks it as spam or sends it to trash immediately. Approving is never done directly: it files a request that a human moderator must confirm in wp-admin. Share the returned confirm_url with the moderator.', 'enable-abilities-for-mcp' ),
 				'category'            => 'content-management',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -2449,7 +2449,7 @@ function ewpa_register_custom_abilities(): void {
 						),
 						'action'     => array(
 							'type'        => 'string',
-							'description' => 'Action: approve, hold, spam, trash',
+							'description' => 'Action: approve (needs human confirmation in wp-admin), hold, spam, trash',
 							'enum'        => array( 'approve', 'hold', 'spam', 'trash' ),
 						),
 					),
@@ -2457,9 +2457,15 @@ function ewpa_register_custom_abilities(): void {
 				'output_schema'       => array(
 					'type'       => 'object',
 					'properties' => array(
-						'comment_id' => array( 'type' => 'integer' ),
-						'new_status' => array( 'type' => 'string' ),
-						'message'    => array( 'type' => 'string' ),
+						'comment_id'  => array( 'type' => 'integer' ),
+						'new_status'  => array( 'type' => 'string' ),
+						'status'      => array(
+							'type'        => 'string',
+							'description' => 'Only for approve. already_approved, or pending_confirmation: nothing changes until a moderator approves the request in wp-admin.',
+						),
+						'confirm_url' => array( 'type' => 'string' ),
+						'expires_at'  => array( 'type' => 'string' ),
+						'message'     => array( 'type' => 'string' ),
 					),
 				),
 				'permission_callback' => function () {
@@ -2483,6 +2489,20 @@ function ewpa_register_custom_abilities(): void {
 						return new WP_Error( 'invalid_action', 'Invalid action. Use: approve, hold, spam, or trash.' );
 					}
 
+					// Approving publishes visitor text, so a human has to confirm it.
+					if ( 'approve' === $input['action'] ) {
+						if ( '1' === (string) $comment->comment_approved ) {
+							return array(
+								'comment_id' => $comment_id,
+								'status'     => 'already_approved',
+								'message'    => 'Comment #' . $comment_id . ' is already approved.',
+							);
+						}
+
+						$request = ewpa_comment_request_create( 'approve', $comment, array(), get_current_user_id() );
+						return is_wp_error( $request ) ? $request : array_merge( array( 'comment_id' => $comment_id ), $request );
+					}
+
 					$new_status = $status_map[ $input['action'] ];
 					$result = wp_set_comment_status( $comment_id, $new_status );
 
@@ -2491,10 +2511,9 @@ function ewpa_register_custom_abilities(): void {
 					}
 
 					$action_labels = array(
-						'approve' => 'approved',
-						'hold'    => 'put on hold',
-						'spam'    => 'marked as spam',
-						'trash'   => 'sent to trash',
+						'hold'  => 'put on hold',
+						'spam'  => 'marked as spam',
+						'trash' => 'sent to trash',
 					);
 
 					return array(
@@ -2519,7 +2538,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/reply-comment',
 			array(
 				'label'               => __( 'Reply to Comment', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Replies to an existing comment on a post or page. The reply is published as the current authenticated user.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Proposes a reply to an existing comment as the current authenticated user. The reply is never published directly: a human moderator must approve it in wp-admin. Share the returned confirm_url with the moderator.', 'enable-abilities-for-mcp' ),
 				'category'            => 'content-management',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -2538,13 +2557,17 @@ function ewpa_register_custom_abilities(): void {
 				'output_schema'       => array(
 					'type'       => 'object',
 					'properties' => array(
-						'comment_id' => array( 'type' => 'integer' ),
-						'parent_id'  => array( 'type' => 'integer' ),
-						'post_id'    => array( 'type' => 'integer' ),
-						'author'     => array( 'type' => 'string' ),
-						'content'    => array( 'type' => 'string' ),
-						'date'       => array( 'type' => 'string' ),
-						'message'    => array( 'type' => 'string' ),
+						'parent_id'   => array( 'type' => 'integer' ),
+						'post_id'     => array( 'type' => 'integer' ),
+						'author'      => array( 'type' => 'string' ),
+						'content'     => array( 'type' => 'string' ),
+						'status'      => array(
+							'type'        => 'string',
+							'description' => 'pending_confirmation: nothing changes until a moderator approves the request in wp-admin.',
+						),
+						'confirm_url' => array( 'type' => 'string' ),
+						'expires_at'  => array( 'type' => 'string' ),
+						'message'     => array( 'type' => 'string' ),
 					),
 				),
 				'permission_callback' => function () {
@@ -2558,28 +2581,25 @@ function ewpa_register_custom_abilities(): void {
 
 					$current_user = wp_get_current_user();
 					$comment_data = array(
-						'comment_post_ID'      => (int) $parent_comment->comment_post_ID,
-						'comment_parent'       => absint( $input['comment_id'] ),
 						'comment_content'      => wp_kses_post( $input['content'] ),
-						'user_id'              => $current_user->ID,
+						'user_id'              => (int) $current_user->ID,
 						'comment_author'       => $current_user->display_name,
 						'comment_author_email' => $current_user->user_email,
-						'comment_approved'     => 1,
 					);
 
-					$new_comment_id = wp_insert_comment( $comment_data );
-					if ( ! $new_comment_id ) {
-						return new WP_Error( 'insert_failed', 'Could not create the comment reply.' );
+					$request = ewpa_comment_request_create( 'reply', $parent_comment, $comment_data, (int) $current_user->ID );
+					if ( is_wp_error( $request ) ) {
+						return $request;
 					}
 
-					return array(
-						'comment_id' => $new_comment_id,
-						'parent_id'  => absint( $input['comment_id'] ),
-						'post_id'    => (int) $parent_comment->comment_post_ID,
-						'author'     => $current_user->display_name,
-						'content'    => wp_kses_post( $input['content'] ),
-						'date'       => current_time( 'mysql' ),
-						'message'    => 'Reply to comment #' . absint( $input['comment_id'] ) . ' published successfully.',
+					return array_merge(
+						array(
+							'parent_id' => (int) $parent_comment->comment_ID,
+							'post_id'   => (int) $parent_comment->comment_post_ID,
+							'author'    => $comment_data['comment_author'],
+							'content'   => $comment_data['comment_content'],
+						),
+						$request
 					);
 				},
 				'meta'                => array(
@@ -2598,7 +2618,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/update-comment',
 			array(
 				'label'               => __( 'Update Comment', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Updates an existing comment. Allows changing the content, author name, author email, and the WordPress user associated with the comment.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Proposes changes to an existing comment: content, author name, author email, or the WordPress user associated with it. Changes are never applied directly: a human moderator must approve them in wp-admin. Share the returned confirm_url with the moderator.', 'enable-abilities-for-mcp' ),
 				'category'            => 'content-management',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -2629,12 +2649,14 @@ function ewpa_register_custom_abilities(): void {
 				'output_schema'       => array(
 					'type'       => 'object',
 					'properties' => array(
-						'comment_id'           => array( 'type' => 'integer' ),
-						'content'              => array( 'type' => 'string' ),
-						'comment_author'       => array( 'type' => 'string' ),
-						'comment_author_email' => array( 'type' => 'string' ),
-						'user_id'              => array( 'type' => 'integer' ),
-						'message'              => array( 'type' => 'string' ),
+						'comment_id'  => array( 'type' => 'integer' ),
+						'status'      => array(
+							'type'        => 'string',
+							'description' => 'pending_confirmation: nothing changes until a moderator approves the request in wp-admin.',
+						),
+						'confirm_url' => array( 'type' => 'string' ),
+						'expires_at'  => array( 'type' => 'string' ),
+						'message'     => array( 'type' => 'string' ),
 					),
 				),
 				'permission_callback' => function () {
@@ -2648,9 +2670,7 @@ function ewpa_register_custom_abilities(): void {
 						return new WP_Error( 'not_found', 'Comment not found.' );
 					}
 
-					$update_data = array(
-						'comment_ID' => $comment_id,
-					);
+					$update_data = array();
 
 					if ( isset( $input['content'] ) ) {
 						$update_data['comment_content'] = wp_kses_post( $input['content'] );
@@ -2684,24 +2704,13 @@ function ewpa_register_custom_abilities(): void {
 						}
 					}
 
-					$result = wp_update_comment( $update_data );
-					if ( is_wp_error( $result ) ) {
-						return $result;
-					}
-					if ( ! $result ) {
-						return new WP_Error( 'update_failed', 'Comment could not be updated.' );
+					$update_data = ewpa_comment_request_final_values( $comment_id, $update_data );
+					if ( empty( $update_data ) ) {
+						return new WP_Error( 'no_changes', 'Nothing to change: provide at least one field with a new value.' );
 					}
 
-					$updated = get_comment( $comment_id );
-
-					return array(
-						'comment_id'           => $comment_id,
-						'content'              => $updated->comment_content,
-						'comment_author'       => $updated->comment_author,
-						'comment_author_email' => $updated->comment_author_email,
-						'user_id'              => (int) $updated->user_id,
-						'message'              => 'Comment #' . $comment_id . ' updated successfully.',
-					);
+					$request = ewpa_comment_request_create( 'update', $comment, $update_data, get_current_user_id() );
+					return is_wp_error( $request ) ? $request : array_merge( array( 'comment_id' => $comment_id ), $request );
 				},
 				'meta'                => array(
 					'show_in_rest' => true,

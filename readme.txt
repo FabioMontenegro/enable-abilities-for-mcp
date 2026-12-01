@@ -65,8 +65,8 @@ Prefer tokens? Application Passwords (per-user) and a single-admin Bearer token 
 * Create, update, and delete posts
 * Create categories and tags
 * Create pages
-* Moderate comments
-* Reply to comments as the authenticated user
+* Moderate comments: hold, spam, and trash are immediate; approving a comment needs human confirmation in wp-admin
+* Propose replies and edits to comments; a moderator reviews and approves them under Comments > MCP Requests before anything changes
 * Upload images from external URLs to the media library (with optional auto-assign as featured image)
 * Duplicate any post, page, or custom post type item — including all post meta (ACF, SEO, featured image) and taxonomy terms; saved as a draft by default
 * Assign a custom taxonomy's terms to a post or page (e.g. a taxonomy registered by a companion plugin)
