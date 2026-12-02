@@ -433,6 +433,12 @@ function ewpa_check_meta_write( int $post_id, string $key, array $denylist = arr
 		return new WP_Error( 'blocked_key', __( 'Meta keys cannot contain a backslash.', 'enable-abilities-for-mcp' ) );
 	}
 
+	// MySQL treats full-width forms as their ASCII letters and ignores zero-width and control
+	// characters, so such a key would later be matched with a protected key it was not checked as.
+	if ( 1 !== preg_match( '//u', $key ) || preg_match( '/[\x{FF00}-\x{FFEF}\x{200B}-\x{200F}\x{2060}-\x{2064}\x{FEFF}\x{00AD}]|\p{Cc}/u', $key ) ) {
+		return new WP_Error( 'blocked_key', __( 'Meta keys cannot contain full-width, invisible or control characters.', 'enable-abilities-for-mcp' ) );
+	}
+
 	$spellings = ewpa_meta_key_spellings( $post_id, $key );
 
 	foreach ( $spellings as $spelling ) {
@@ -7569,6 +7575,7 @@ function ewpa_register_custom_abilities(): void {
 					$page     = isset( $args['page'] ) ? max( 1, intval( $args['page'] ) ) : 1;
 
 					$query_args = array(
+						'type'    => 'shop_order', // Refunds have no customer and would break the list.
 						'status'  => $status,
 						'limit'   => $per_page,
 						'paged'   => $page,

@@ -222,6 +222,7 @@ class WC_Customer extends Ewpa_Test_WC_Data {
 }
 
 function wc_get_orders( $args = array() ) {
+	$GLOBALS['ewpa_wc_orders_args'] = $args;
 	return array_values( $GLOBALS['ewpa_orders'] );
 }
 
@@ -654,6 +655,8 @@ $GLOBALS['ewpa_orders'] = array(
 $ewpa_order_list_fields = array( 'customer_email', 'customer_name', 'payment_method' );
 
 $result = ewpa_run( 'ewpa/wc-get-orders' );
+// Refunds have no customer, so a page that included one used to fail.
+ewpa_check( 'orders_list_asks_for_orders_only', 'shop_order' === ( $GLOBALS['ewpa_wc_orders_args']['type'] ?? null ) );
 ewpa_check( 'orders_outer_keys', array( 'orders', 'page', 'per_page', 'total' ) === array_keys( $result ) );
 ewpa_check( 'orders_outer_values', array( 1, 10, 2 ) === array( $result['page'], $result['per_page'], $result['total'] ) );
 ewpa_check_item(

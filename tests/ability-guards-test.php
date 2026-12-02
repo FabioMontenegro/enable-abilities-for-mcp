@@ -1478,11 +1478,14 @@ foreach ( $ewpa_elementor as $key ) {
 		if ( preg_match( '/[^\x20-\x7E]/', $key ) && 'update-post-meta' !== $ability ) {
 			continue; // Without a stored key to match, such a key is just another key.
 		}
-		ewpa_check_off( "elementor_{$ability}_" . rawurlencode( $key ) . '_is_refused', array( 'elementor-update-element' ), $ability, $input );
+		// Keys with invisible, control or full-width characters are refused even with every ability on.
+		$ewpa_special = 1 === preg_match( '/[^\x20-\x7E]/', $key );
+		ewpa_check_off( "elementor_{$ability}_" . rawurlencode( $key ) . '_is_refused', $ewpa_special ? array() : array( 'elementor-update-element' ), $ability, $input, $ewpa_special ? 'blocked_key' : 'ability_disabled' );
 	}
 }
 ewpa_check_off( 'elementor_bind_does_not_open_the_generic_path', array( 'elementor-update-element' ), 'update-post-meta', $ewpa_meta_calls( '_elementor_data' )['update-post-meta'] );
-ewpa_check_off( 'elementor_data_is_refused_through_a_revision', array( 'elementor-update-element' ), 'update-post-meta', array( 'post_id' => 28, 'meta_key' => "_elementor\x01_data", 'meta_value' => 'x' ) );
+ewpa_check_off( 'elementor_data_is_refused_through_a_revision', array( 'elementor-update-element' ), 'update-post-meta', array( 'post_id' => 28, 'meta_key' => '_elementor_data', 'meta_value' => 'x' ) );
+ewpa_check_off( 'special_key_is_refused_through_a_revision', array(), 'update-post-meta', array( 'post_id' => 28, 'meta_key' => "_elementor\x01_data", 'meta_value' => 'x' ), 'blocked_key' );
 foreach ( $ewpa_meta_calls( '_elementor_data' ) as $ability => $input ) {
 	ewpa_check_on( "elementor_{$ability}_works_when_update_is_on", array( 'elementor-bind-dynamic-field' ), $ability, $input );
 }
@@ -1506,12 +1509,30 @@ add_post_meta( 10, '_internal', 'old' );
 $result = ewpa_run( 'update-post-meta', array( 'post_id' => 10, 'meta_key' => '\\_internal', 'meta_value' => 'new' ) );
 ewpa_check( 's4c_a_slash_does_not_unprotect_a_key', is_wp_error( $result ) && 'old' === get_post_meta( 10, '_internal', true ) );
 $result = ewpa_run( 'update-post-meta', array( 'post_id' => 10, 'meta_key' => "\u{FF3F}internal", 'meta_value' => 'new' ) );
-ewpa_check( 's4c_another_spelling_does_not_unprotect_a_key', ewpa_is_error( $result, 'protected_meta' ) && 'old' === get_post_meta( 10, '_internal', true ) );
+ewpa_check( 's4c_another_spelling_does_not_unprotect_a_key', ewpa_is_error( $result, 'blocked_key' ) && 'old' === get_post_meta( 10, '_internal', true ) );
 
 ewpa_reset();
 add_post_meta( 10, '_wp_old_slug', 'old' );
 $result = ewpa_run( 'update-post-meta', array( 'post_id' => 10, 'meta_key' => "\u{FF3F}wp_old_slug", 'meta_value' => 'new' ) );
 ewpa_check( 's4c_another_spelling_of_a_reserved_key_is_refused', ewpa_is_error( $result, 'blocked_key' ) && 'old' === get_post_meta( 10, '_wp_old_slug', true ) );
+
+// MySQL matches these keys to other keys, so a new one could take over a protected key later.
+foreach ( array(
+	'fullwidth'     => "_\u{FF45}lementor_code",
+	'fullwidth_bs'  => "ewpa\u{FF3C}key",
+	'zero_width'    => "\u{200B}_elementor_code",
+	'control'       => "_elementor_code\x01",
+	'invalid_utf8'  => "_elementor\xC3_code",
+) as $ewpa_case_name => $ewpa_key ) {
+	ewpa_reset();
+	$result = ewpa_run( 'update-post-meta', array( 'post_id' => 10, 'meta_key' => $ewpa_key, 'meta_value' => 'x' ) );
+	ewpa_check( "s4c_new_{$ewpa_case_name}_meta_key_is_refused", ewpa_is_error( $result, 'blocked_key' ) && ewpa_unchanged() );
+	$result = ewpa_run( 'update-cpt-item', array( 'post_id' => 12, 'meta' => array( $ewpa_key => 'x' ) ) );
+	ewpa_check( "s4c_new_{$ewpa_case_name}_meta_key_is_refused_in_cpt_writes", ewpa_is_error( $result, 'blocked_key' ) && ewpa_unchanged() );
+}
+ewpa_reset();
+$result = ewpa_run( 'update-post-meta', array( 'post_id' => 10, 'meta_key' => 'año', 'meta_value' => 'x' ) );
+ewpa_check( 's4c_accented_meta_key_still_works', ! is_wp_error( $result ) && 'x' === get_post_meta( 10, 'año', true ) );
 
 // Normal editing with every dedicated ability off.
 $ewpa_all_off = array( 'fse-update-template', 'update-menu-item', 'remove-menu-item', 'add-menu-item', 'elementor-update-element', 'elementor-bind-dynamic-field' );
