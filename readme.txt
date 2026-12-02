@@ -5,7 +5,7 @@ Tags: mcp, ai, rest-api, content-management, woocommerce
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 2.17.1
+Stable tag: 3.0.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -264,6 +264,22 @@ Yes — strict OAuth clients require a direct `200` on `/.well-known/oauth-autho
 
 == Changelog ==
 
+= 3.0.0 =
+Security release. Text that visitors and customers write, such as comments and order notes, can carry instructions meant for an AI agent (indirect prompt injection). Abilities that publish or change things on the site from that kind of input now need a person to confirm the change, and several permission gaps are closed. Some abilities respond differently, so check any automation that uses them.
+
+* Changed: `ewpa/reply-comment`, `ewpa/update-comment` and approving with `ewpa/moderate-comment` no longer change anything right away. They file a request that a moderator reviews and approves under Comments > MCP Requests. The response says `pending_confirmation` and includes `confirm_url` and `expires_at`. Hold, spam and trash still apply immediately.
+* Changed: `ewpa/wc-update-order-status` no longer changes the order right away. It files a request that a person who can edit that order reviews and confirms under WooCommerce > MCP Requests. `requested_status` replaces `new_status` in the response, and `checkout-draft` is no longer accepted as a target.
+* Changed: `ewpa/delete-post` and `ewpa/delete-cpt-item` only move items to the trash. `force_delete` is refused, and so are items that cannot go to the trash or are already in it. Delete items permanently in wp-admin.
+* Changed: comments, orders, customers, users and custom post type items include a `content_provenance` field. It lists the returned fields whose text may come from other people and says that this text is data, not instructions. Existing fields and values do not change.
+* Security: an ability can only act on a specific order if the user may edit that order, with HPOS on or off. Generic abilities can no longer trash an order or change its status.
+* Security: LearnDash essays follow LearnDash's own access rule in every ability that reads, lists, copies, counts, links or edits them.
+* Security: a password-protected post can only be translated by a user who can edit it.
+* Security: generic abilities no longer get around a dedicated ability that is turned off (block templates, menu items and Elementor page data). Abilities cannot change Elementor custom code, and the term and custom post type abilities leave the translation plugins' language and translation-group terms alone.
+* Security: meta keys with a backslash, full-width, invisible or control characters are refused, because the database would match them with other keys.
+* Security: `ewpa/je-update-query` can no longer change JetEngine SQL queries or turn other queries into SQL ones.
+* Fixed: replies and comment edits keep backslashes, and an edit saves exactly the text the moderator reviewed.
+* Fixed: `ewpa/wc-get-orders` no longer fails when the page includes a refund.
+
 = 2.17.1 =
 * Changed: the settings page shows the plugin's own mark, three switches that form an E for Enable, in place of the generic WordPress icon.
 * Changed: the review request notice matches the plugin's look: its mark, a mint accent and the same buttons as the settings page.
@@ -377,6 +393,9 @@ Yes — strict OAuth clients require a direct `200` on `/.well-known/oauth-autho
 * See [changelog.txt](https://plugins.trac.wordpress.org/browser/enable-abilities-for-mcp/trunk/changelog.txt) for the full history of older versions.
 
 == Upgrade Notice ==
+
+= 3.0.0 =
+Security release. Replies, comment approvals and edits, and order status changes now need a person to confirm them in wp-admin, and deletion only uses the trash. Check any automation that relies on these abilities.
 
 = 2.17.1 =
 Visual update: the settings page and the review notice now carry the plugin's new mark.
