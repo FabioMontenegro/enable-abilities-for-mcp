@@ -300,6 +300,11 @@ function get_the_title( $post_id ) {
 	return $post ? $post->post_title : '';
 }
 
+function get_term( $term, $taxonomy = '' ) {
+	$GLOBALS['ewpa_term_reads'][] = array( $term, $taxonomy );
+	return null;
+}
+
 function get_comments( $args = array() ) {
 	return $GLOBALS['ewpa_comments'] ?? array();
 }
@@ -1256,6 +1261,19 @@ ewpa_reset();
 ewpa_check( 's4a_other_taxonomies_keep_their_error', ewpa_is_error( ewpa_run( 'assign-cpt-terms', array( 'post_id' => 40, 'taxonomy' => 'genre', 'terms' => array( 'x' ) ) ), 'invalid_taxonomy' ) );
 $result = ewpa_run( 'update-cpt-item', array( 'post_id' => 12, 'title' => 'Renamed', 'taxonomies' => array( 'genre' => array( 'x' ) ) ) );
 ewpa_check( 's4a_other_taxonomies_do_not_block_an_update', ! is_wp_error( $result ) && 'Renamed' === $GLOBALS['ewpa_db'][12]['post_title'] );
+
+// A translation group term holds the list of linked posts, so the term abilities leave it alone.
+foreach ( array( 'update-term' => array( 'description' => 'a:0:{}' ), 'update-term-meta' => array( 'meta_key' => 'k', 'meta_value' => 'v' ), 'get-term-meta' => array() ) as $ability => $extra ) {
+	foreach ( array( 'post_translations', 'LANGUAGE', 'lmat_term_translations' ) as $ewpa_tax ) {
+		ewpa_reset();
+		$GLOBALS['ewpa_term_reads'] = array();
+		$result                     = $GLOBALS['ewpa_registered'][ 'ewpa/' . $ability ]['execute_callback']( array( 'taxonomy' => $ewpa_tax, 'term_id' => 5 ) + $extra );
+		ewpa_check( "s4a_{$ability}_refuses_{$ewpa_tax}", ewpa_is_error( $result, 'language_taxonomy' ) && array() === $GLOBALS['ewpa_term_reads'] );
+	}
+	ewpa_reset();
+	$result = $GLOBALS['ewpa_registered'][ 'ewpa/' . $ability ]['execute_callback']( array( 'taxonomy' => 'genre', 'term_id' => 5 ) + $extra );
+	ewpa_check( "s4a_{$ability}_other_taxonomies_keep_their_error", ewpa_is_error( $result, 'not_found' ) );
+}
 
 // Copies: these users may create essays and read_post lets them read any.
 ewpa_reset();

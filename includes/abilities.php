@@ -6935,6 +6935,12 @@ function ewpa_register_custom_abilities(): void {
 					$term_id  = absint( $input['term_id'] );
 					$taxonomy = sanitize_key( $input['taxonomy'] );
 
+					// Translation plugins keep the posts of a translation group in these terms.
+					$language_check = ewpa_check_language_taxonomy( $taxonomy );
+					if ( is_wp_error( $language_check ) ) {
+						return $language_check;
+					}
+
 					$term = get_term( $term_id, $taxonomy );
 					if ( ! $term || is_wp_error( $term ) ) {
 						return new WP_Error( 'not_found', __( 'Term not found for the given taxonomy.', 'enable-abilities-for-mcp' ) );
@@ -7036,6 +7042,12 @@ function ewpa_register_custom_abilities(): void {
 				'execute_callback'    => function ( $input ) {
 					$term_id    = absint( $input['term_id'] );
 					$taxonomy   = sanitize_key( $input['taxonomy'] );
+
+					// Translation plugins keep the posts of a translation group in these terms.
+					$language_check = ewpa_check_language_taxonomy( $taxonomy );
+					if ( is_wp_error( $language_check ) ) {
+						return $language_check;
+					}
 					$meta_key   = sanitize_text_field( $input['meta_key'] );
 					$meta_value = $input['meta_value'];
 
@@ -7128,6 +7140,12 @@ function ewpa_register_custom_abilities(): void {
 				'execute_callback'    => function ( $input ) {
 					$term_id  = absint( $input['term_id'] );
 					$taxonomy = sanitize_key( $input['taxonomy'] );
+
+					// Translation plugins keep the posts of a translation group in these terms.
+					$language_check = ewpa_check_language_taxonomy( $taxonomy );
+					if ( is_wp_error( $language_check ) ) {
+						return $language_check;
+					}
 
 					$term = get_term( $term_id, $taxonomy );
 					if ( ! $term || is_wp_error( $term ) ) {
