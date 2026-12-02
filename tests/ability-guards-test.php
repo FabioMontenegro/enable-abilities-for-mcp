@@ -1240,6 +1240,23 @@ ewpa_reset();
 $result = ewpa_run( 'link-post-translation', array( 'original_post_id' => 40, 'translated_post_id' => 41, 'translated_language' => 'it' ) );
 ewpa_check( 's4a_administrator_still_links_essays', ! is_wp_error( $result ) && 41 === ( $GLOBALS['ewpa_translations']['it'] ?? null ) );
 
+// The translation group is stored as a term, so assigning it would also link posts.
+foreach ( array( 'post_translations', 'language', 'lmat_post_translations', 'LMAT_LANGUAGE' ) as $ewpa_tax ) {
+	foreach ( array(
+		'assign-cpt-terms' => array( 'post_id' => 40, 'taxonomy' => $ewpa_tax, 'terms' => array( 'pll_group' ) ),
+		'update-cpt-item'  => array( 'post_id' => 40, 'title' => 'New', 'taxonomies' => array( $ewpa_tax => array( 'pll_group' ) ) ),
+		'create-cpt-item'  => array( 'post_type' => 'book', 'title' => 'New', 'taxonomies' => array( $ewpa_tax => array( 'pll_group' ) ) ),
+	) as $ability => $input ) {
+		ewpa_reset();
+		$result = ewpa_run( $ability, $input );
+		ewpa_check( "s4a_{$ability}_refuses_{$ewpa_tax}", ewpa_is_error( $result, 'language_taxonomy' ) && ewpa_unchanged() );
+	}
+}
+ewpa_reset();
+ewpa_check( 's4a_other_taxonomies_keep_their_error', ewpa_is_error( ewpa_run( 'assign-cpt-terms', array( 'post_id' => 40, 'taxonomy' => 'genre', 'terms' => array( 'x' ) ) ), 'invalid_taxonomy' ) );
+$result = ewpa_run( 'update-cpt-item', array( 'post_id' => 12, 'title' => 'Renamed', 'taxonomies' => array( 'genre' => array( 'x' ) ) ) );
+ewpa_check( 's4a_other_taxonomies_do_not_block_an_update', ! is_wp_error( $result ) && 'Renamed' === $GLOBALS['ewpa_db'][12]['post_title'] );
+
 // Copies: these users may create essays and read_post lets them read any.
 ewpa_reset();
 ewpa_login( 7 );

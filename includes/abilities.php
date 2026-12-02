@@ -588,6 +588,11 @@ function ewpa_check_taxonomies_input( $taxonomies, string $post_type ) {
 	}
 
 	foreach ( $taxonomies as $tax_slug => $terms ) {
+		$language_check = ewpa_check_language_taxonomy( (string) $tax_slug );
+		if ( is_wp_error( $language_check ) ) {
+			return $language_check;
+		}
+
 		$tax_slug = sanitize_key( $tax_slug );
 		if ( taxonomy_exists( $tax_slug ) && in_array( $tax_slug, get_object_taxonomies( $post_type ), true ) ) {
 			$tax_obj = get_taxonomy( $tax_slug );
@@ -6670,6 +6675,11 @@ function ewpa_register_custom_abilities(): void {
 					}
 
 					$taxonomy = sanitize_key( $input['taxonomy'] );
+
+					$language_check = ewpa_check_language_taxonomy( $taxonomy );
+					if ( is_wp_error( $language_check ) ) {
+						return $language_check;
+					}
 
 					if ( ! taxonomy_exists( $taxonomy ) ) {
 						return new WP_Error( 'invalid_taxonomy', __( 'The specified taxonomy does not exist.', 'enable-abilities-for-mcp' ) );

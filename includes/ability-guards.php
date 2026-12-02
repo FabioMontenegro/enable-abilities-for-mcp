@@ -369,6 +369,32 @@ function ewpa_check_generic_update( $post, string $status = '' ) {
 }
 
 /**
+ * Refuses the taxonomies that translation plugins use for languages and links.
+ *
+ * Polylang and Linguator keep each translation group in a term, so assigning
+ * one links the post to other posts, and saving it can then copy meta between
+ * them, such as the course_id that decides who may read a LearnDash essay. The
+ * multilanguage abilities manage these links with their own checks.
+ *
+ * @param string $taxonomy Taxonomy slug as given.
+ * @return true|WP_Error
+ */
+function ewpa_check_language_taxonomy( string $taxonomy ) {
+	if ( ! in_array( sanitize_key( $taxonomy ), ewpa_multilanguage_language_taxonomies(), true ) ) {
+		return true;
+	}
+
+	return new WP_Error(
+		'language_taxonomy',
+		sprintf(
+			/* translators: %s: taxonomy slug */
+			__( 'The "%s" taxonomy belongs to the translation plugin. Use the multilanguage abilities to set languages and link translations.', 'enable-abilities-for-mcp' ),
+			sanitize_key( $taxonomy )
+		)
+	);
+}
+
+/**
  * Returns every spelling under which the database would find a meta key.
  *
  * The meta functions match keys in SQL, where the collation treats some
