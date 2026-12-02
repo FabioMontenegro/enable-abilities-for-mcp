@@ -1223,6 +1223,23 @@ ewpa_check( 's4a_an_empty_update_does_not_return_the_permalink', ewpa_is_error( 
 $result = ewpa_run( 'update-cpt-item', array( 'post_id' => 40, 'title' => 'Reviewed' ) );
 ewpa_check( 's4a_leader_still_edits_an_allowed_essay', ! is_wp_error( $result ) && 'Reviewed' === $GLOBALS['ewpa_db'][40]['post_title'] );
 
+// Linking a hidden essay to a readable one would let the translation plugin copy course_id between them.
+foreach ( array( array( 40, 41 ), array( 41, 40 ) ) as list( $ewpa_from, $ewpa_to ) ) {
+	ewpa_reset();
+	ewpa_login( 5 );
+	$result = ewpa_run( 'link-post-translation', array( 'original_post_id' => $ewpa_from, 'translated_post_id' => $ewpa_to, 'translated_language' => 'it' ) );
+	ewpa_check( "s4a_hidden_essay_cannot_be_linked_{$ewpa_from}_to_{$ewpa_to}", ewpa_is_error( $result, 'forbidden' ) && array() === $GLOBALS['ewpa_translations'] );
+	ewpa_check( "s4a_link_helper_refuses_{$ewpa_from}_to_{$ewpa_to}", ewpa_is_error( ewpa_multilanguage_link_post_translation( $ewpa_from, $ewpa_to, 'it' ), 'forbidden' ) && array() === $GLOBALS['ewpa_translations'] );
+}
+ewpa_reset();
+ewpa_login( 5 );
+$GLOBALS['ewpa_caps'][] = 'edit_posts';
+$result                 = ewpa_run( 'create-post', array( 'title' => 'T', 'content' => 'C', 'language' => 'it', 'translation_of' => 41 ) );
+ewpa_check( 's4a_create_post_cannot_join_a_hidden_essay', ewpa_is_error( $result, 'forbidden' ) && ewpa_unchanged() && array() === $GLOBALS['ewpa_translations'] );
+ewpa_reset();
+$result = ewpa_run( 'link-post-translation', array( 'original_post_id' => 40, 'translated_post_id' => 41, 'translated_language' => 'it' ) );
+ewpa_check( 's4a_administrator_still_links_essays', ! is_wp_error( $result ) && 41 === ( $GLOBALS['ewpa_translations']['it'] ?? null ) );
+
 // Copies: these users may create essays and read_post lets them read any.
 ewpa_reset();
 ewpa_login( 7 );

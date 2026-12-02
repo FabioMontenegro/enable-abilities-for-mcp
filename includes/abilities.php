@@ -1977,6 +1977,11 @@ function ewpa_register_custom_abilities(): void {
 						if ( true !== $original_check ) {
 							return $original_check;
 						}
+						// Checked before the post exists, because a failed link afterwards is not reported.
+						$original_check = ewpa_check_essay_access( get_post( absint( $input['translation_of'] ) ) );
+						if ( true !== $original_check ) {
+							return $original_check;
+						}
 					}
 
 					$post_id = wp_insert_post( $post_data, true );

@@ -668,6 +668,14 @@ function ewpa_multilanguage_link_post_translation( int $original_id, int $transl
 		return $translated_validation;
 	}
 
+	// Translation plugins can copy meta such as an essay's course_id between linked posts.
+	foreach ( array( $original_id, $translated_id ) as $post_id ) {
+		$essay_check = ewpa_check_essay_access( get_post( $post_id ) );
+		if ( $essay_check instanceof WP_Error ) {
+			return $essay_check;
+		}
+	}
+
 	$lang   = ewpa_sanitize_language_slug( $translated_lang );
 	$plugin = ewpa_get_translation_plugin();
 
