@@ -420,7 +420,9 @@ function ewpa_resolve_listing_status( $requested ) {
  * know who is writing; here the writer is the administrator who connected the
  * agent for exactly that. Every lower role still needs an explicit grant.
  *
- * ewpa_check_generic_meta() also refuses data whose dedicated ability is off.
+ * ewpa_check_generic_meta() also refuses data whose dedicated ability is off,
+ * and ewpa_check_wc_product_meta() the product data that WooCommerce keeps in
+ * sync, which goes through ewpa/wc-update-product.
  *
  * @param int      $post_id  Post that receives the meta.
  * @param string   $key      Meta key.
@@ -468,6 +470,11 @@ function ewpa_check_meta_write( int $post_id, string $key, array $denylist = arr
 				);
 			}
 		}
+	}
+
+	$product_check = ewpa_check_wc_product_meta( $post_id, $spellings );
+	if ( is_wp_error( $product_check ) ) {
+		return $product_check;
 	}
 
 	return ewpa_check_generic_meta( $post_id, $spellings );
@@ -3012,7 +3019,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/duplicate-post',
 			array(
 				'label'               => __( 'Duplicate Post / Page / CPT', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Creates an exact copy of any post, page, or custom post type item — including all post meta (ACF, SEO, featured image) and taxonomy terms. The duplicate is saved as draft by default. Returns the new post ID and edit URL. Block templates, menu items and events of The Events Calendar cannot be duplicated while their dedicated ability is off, and Elementor custom code never can. Meta that belongs to a dedicated ability that is off (Rank Math, SEOPress, Yoast, LearnDash group enrollments) is not copied and is listed in skipped_meta_keys.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Creates an exact copy of any post, page, or custom post type item — including all post meta (ACF, SEO, featured image) and taxonomy terms. The duplicate is saved as draft by default. Returns the new post ID and edit URL. Block templates, menu items and events of The Events Calendar cannot be duplicated while their dedicated ability is off, and Elementor custom code never can. Meta that belongs to a dedicated ability that is off (Rank Math, SEOPress, Yoast, LearnDash group enrollments) is not copied and is listed in skipped_meta_keys. As in WooCommerce, a copy of a product gets no SKU and starts without sales or ratings.', 'enable-abilities-for-mcp' ),
 				'category'            => 'content-management',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -3113,6 +3120,10 @@ function ewpa_register_custom_abilities(): void {
 							if ( $withhold_protected && is_protected_meta( (string) $key, 'post' ) ) {
 								continue;
 							}
+							// A product copy must not share the SKU, which WooCommerce keeps unique.
+							if ( ewpa_wc_duplicate_skips_key( $post->post_type, (string) $key ) ) {
+								continue;
+							}
 							// Data of a dedicated ability that is off, or that the user may not write, stays behind.
 							if ( true !== ewpa_check_dedicated_meta_key( (string) $key ) ) {
 								$skipped_meta[] = (string) $key;
@@ -3123,6 +3134,9 @@ function ewpa_register_custom_abilities(): void {
 								// would serialize them again. It also unslashes, so slash the value.
 								add_post_meta( $new_id, $key, wp_slash( maybe_unserialize( $value ) ) );
 							}
+						}
+						if ( ewpa_is_wc_product_type( $post->post_type ) ) {
+							ewpa_wc_refresh_duplicate( (int) $new_id );
 						}
 					}
 
@@ -5201,7 +5215,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/update-post-meta',
 			array(
 				'label'               => __( 'Update Post Meta', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Writes any post meta field by exact key. Use this when you know the exact meta key required by a specific SEO plugin or custom field (e.g. _genesis_title for The SEO Framework, _seopress_titles_title for SEOPress). Requires edit_post capability on the target post. Protected keys (leading underscore) require a site administrator, or an explicit authorization of that key for that user (register_post_meta auth_callback or the auth_post_meta_{key} filter). Elementor page data (_elementor_* keys), block templates and menu items cannot be changed while their dedicated ability is off, and Elementor custom code never can. SEO fields of Rank Math, SEOPress and Yoast, The Events Calendar events, LearnDash group enrollments (which also need manage_options) and the status of Tutor LMS enrollments cannot be changed while their dedicated ability is off. rank_math_schema keys are always refused.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Writes any post meta field by exact key. Use this when you know the exact meta key required by a specific SEO plugin or custom field (e.g. _genesis_title for The SEO Framework, _seopress_titles_title for SEOPress). Requires edit_post capability on the target post. Protected keys (leading underscore) require a site administrator, or an explicit authorization of that key for that user (register_post_meta auth_callback or the auth_post_meta_{key} filter). Elementor page data (_elementor_* keys), block templates and menu items cannot be changed while their dedicated ability is off, and Elementor custom code never can. SEO fields of Rank Math, SEOPress and Yoast, The Events Calendar events, LearnDash group enrollments (which also need manage_options) and the status of Tutor LMS enrollments cannot be changed while their dedicated ability is off. rank_math_schema keys are always refused. WooCommerce product data (prices, sale dates, SKU, stock, visibility) is refused on products and variations: use ewpa/wc-update-product.', 'enable-abilities-for-mcp' ),
 				'category'            => 'content-management',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -6126,7 +6140,7 @@ function ewpa_register_custom_abilities(): void {
 						),
 						'meta'              => array(
 							'type'        => 'object',
-							'description' => __( 'Object mapping meta keys to values. Supports plugin meta like _price, _sku, ACF fields, etc.', 'enable-abilities-for-mcp' ),
+							'description' => __( 'Object mapping meta keys to values. Supports plugin meta such as ACF fields. WooCommerce product data (prices, sale dates, SKU, stock, visibility) is refused on products: use ewpa/wc-update-product.', 'enable-abilities-for-mcp' ),
 						),
 					),
 				),
@@ -6324,7 +6338,7 @@ function ewpa_register_custom_abilities(): void {
 						),
 						'meta'              => array(
 							'type'        => 'object',
-							'description' => __( 'Object mapping meta keys to values. Supports plugin meta like _price, _sku, ACF fields, etc.', 'enable-abilities-for-mcp' ),
+							'description' => __( 'Object mapping meta keys to values. Supports plugin meta such as ACF fields. WooCommerce product data (prices, sale dates, SKU, stock, visibility) is refused on products: use ewpa/wc-update-product.', 'enable-abilities-for-mcp' ),
 						),
 					),
 				),
@@ -7449,35 +7463,47 @@ function ewpa_register_custom_abilities(): void {
 			array(
 				'label'               => __( 'Update WooCommerce product', 'enable-abilities-for-mcp' ),
 				'category'            => 'woocommerce',
-				'description'         => __( 'Updates price, stock, status, or description of a WooCommerce product using WooCommerce hooks.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Updates price, sale dates, SKU, stock, status, or description of a WooCommerce product or variation through WooCommerce, which keeps prices, stock and its lookup tables in sync. The generic meta abilities refuse these product fields.', 'enable-abilities-for-mcp' ),
 				'input_schema'        => array(
 					'type'       => 'object',
 					'properties' => array(
-						'product_id'    => array(
+						'product_id'        => array(
 							'type'        => 'integer',
 							'description' => __( 'The product post ID.', 'enable-abilities-for-mcp' ),
 						),
-						'regular_price' => array(
+						'regular_price'     => array(
 							'type'        => 'string',
 							'description' => __( 'New regular price (numeric string).', 'enable-abilities-for-mcp' ),
 						),
-						'sale_price'    => array(
+						'sale_price'        => array(
 							'type'        => 'string',
 							'description' => __( 'New sale price (numeric string, empty to clear).', 'enable-abilities-for-mcp' ),
 						),
-						'stock_qty'     => array(
+						'date_on_sale_from' => array(
+							'type'        => 'string',
+							'description' => __( 'Start of the sale, in site time: YYYY-MM-DD or an ISO 8601 date and time (empty to clear).', 'enable-abilities-for-mcp' ),
+						),
+						'date_on_sale_to'   => array(
+							'type'        => 'string',
+							'description' => __( 'End of the sale, in site time: YYYY-MM-DD (the sale runs until the end of that day) or an ISO 8601 date and time (empty to clear).', 'enable-abilities-for-mcp' ),
+						),
+						'sku'               => array(
+							'type'        => 'string',
+							'description' => __( 'New SKU (empty to clear). WooCommerce refuses a SKU that another product already uses.', 'enable-abilities-for-mcp' ),
+						),
+						'stock_qty'         => array(
 							'type'        => 'integer',
 							'description' => __( 'New stock quantity. Requires manage_stock to be enabled.', 'enable-abilities-for-mcp' ),
 						),
-						'stock_status'  => array(
+						'stock_status'      => array(
 							'type'        => 'string',
 							'description' => __( 'Stock status: instock, outofstock, onbackorder.', 'enable-abilities-for-mcp' ),
 						),
-						'status'        => array(
+						'status'            => array(
 							'type'        => 'string',
 							'description' => __( 'Product status: publish, draft, pending.', 'enable-abilities-for-mcp' ),
 						),
-						'description'   => array(
+						'description'       => array(
 							'type'        => 'string',
 							'description' => __( 'Full product description.', 'enable-abilities-for-mcp' ),
 						),
@@ -7508,24 +7534,64 @@ function ewpa_register_custom_abilities(): void {
 						}
 					}
 
-					if ( isset( $args['regular_price'] ) ) {
-						$product->set_regular_price( wc_format_decimal( $args['regular_price'] ) );
+					// Sale dates are read before anything changes: WooCommerce would store an unreadable date as 1970.
+					$sale_dates = array();
+					foreach ( array( 'date_on_sale_from', 'date_on_sale_to' ) as $date_field ) {
+						if ( ! array_key_exists( $date_field, $args ) ) {
+							continue;
+						}
+						$date = is_scalar( $args[ $date_field ] ) ? trim( sanitize_text_field( (string) $args[ $date_field ] ) ) : false;
+						if ( false === $date || ( '' !== $date && false === strtotime( $date ) ) ) {
+							return new WP_Error(
+								'invalid_date',
+								sprintf(
+									/* translators: %s: input field name */
+									__( '%s must be a date (YYYY-MM-DD), an ISO 8601 date and time, or empty to clear it.', 'enable-abilities-for-mcp' ),
+									$date_field
+								),
+								array( 'status' => 400 )
+							);
+						}
+						// As in the product editor, a sale that ends on a day lasts the whole day.
+						if ( 'date_on_sale_to' === $date_field && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+							$date .= ' 23:59:59';
+						}
+						$sale_dates[ $date_field ] = '' === $date ? null : $date;
 					}
-					if ( array_key_exists( 'sale_price', $args ) ) {
-						$product->set_sale_price( '' !== $args['sale_price'] ? wc_format_decimal( $args['sale_price'] ) : '' );
-					}
-					if ( isset( $args['stock_qty'] ) ) {
-						$product->set_manage_stock( true );
-						$product->set_stock_quantity( intval( $args['stock_qty'] ) );
-					}
-					if ( isset( $args['stock_status'] ) ) {
-						$product->set_stock_status( sanitize_text_field( $args['stock_status'] ) );
-					}
-					if ( isset( $args['status'] ) ) {
-						$product->set_status( sanitize_text_field( $args['status'] ) );
-					}
-					if ( isset( $args['description'] ) ) {
-						$product->set_description( wp_kses_post( $args['description'] ) );
+
+					try {
+						if ( isset( $args['regular_price'] ) ) {
+							$product->set_regular_price( wc_format_decimal( $args['regular_price'] ) );
+						}
+						if ( array_key_exists( 'sale_price', $args ) ) {
+							$product->set_sale_price( '' !== $args['sale_price'] ? wc_format_decimal( $args['sale_price'] ) : '' );
+						}
+						if ( array_key_exists( 'date_on_sale_from', $sale_dates ) ) {
+							$product->set_date_on_sale_from( $sale_dates['date_on_sale_from'] );
+						}
+						if ( array_key_exists( 'date_on_sale_to', $sale_dates ) ) {
+							$product->set_date_on_sale_to( $sale_dates['date_on_sale_to'] );
+						}
+						if ( array_key_exists( 'sku', $args ) ) {
+							// WooCommerce checks that the SKU is unique and throws otherwise.
+							$product->set_sku( is_scalar( $args['sku'] ) ? sanitize_text_field( (string) $args['sku'] ) : '' );
+						}
+						if ( isset( $args['stock_qty'] ) ) {
+							$product->set_manage_stock( true );
+							$product->set_stock_quantity( intval( $args['stock_qty'] ) );
+						}
+						if ( isset( $args['stock_status'] ) ) {
+							$product->set_stock_status( sanitize_text_field( $args['stock_status'] ) );
+						}
+						if ( isset( $args['status'] ) ) {
+							$product->set_status( sanitize_text_field( $args['status'] ) );
+						}
+						if ( isset( $args['description'] ) ) {
+							$product->set_description( wp_kses_post( $args['description'] ) );
+						}
+					} catch ( Exception $e ) {
+						$code = is_callable( array( $e, 'getErrorCode' ) ) ? (string) $e->getErrorCode() : 'invalid_product_data';
+						return new WP_Error( '' !== $code ? $code : 'invalid_product_data', $e->getMessage(), array( 'status' => 400 ) );
 					}
 
 					$saved_id = $product->save();
@@ -7534,14 +7600,20 @@ function ewpa_register_custom_abilities(): void {
 						return $saved_id;
 					}
 
+					$sale_from = $product->get_date_on_sale_from();
+					$sale_to   = $product->get_date_on_sale_to();
+
 					return array(
-						'product_id'    => $product->get_id(),
-						'regular_price' => $product->get_regular_price(),
-						'sale_price'    => $product->get_sale_price(),
-						'stock_status'  => $product->get_stock_status(),
-						'stock_qty'     => $product->get_stock_quantity(),
-						'status'        => $product->get_status(),
-						'message'       => __( 'Product updated successfully.', 'enable-abilities-for-mcp' ),
+						'product_id'        => $product->get_id(),
+						'sku'               => $product->get_sku(),
+						'regular_price'     => $product->get_regular_price(),
+						'sale_price'        => $product->get_sale_price(),
+						'date_on_sale_from' => $sale_from ? $sale_from->date( 'c' ) : null,
+						'date_on_sale_to'   => $sale_to ? $sale_to->date( 'c' ) : null,
+						'stock_status'      => $product->get_stock_status(),
+						'stock_qty'         => $product->get_stock_quantity(),
+						'status'            => $product->get_status(),
+						'message'           => __( 'Product updated successfully.', 'enable-abilities-for-mcp' ),
 					);
 				},
 				'meta'                => array(
