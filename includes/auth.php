@@ -312,6 +312,92 @@ function ewpa_authenticate_api_key( $user_id ) {
 	return $validated;
 }
 
+/**
+ * Explains a 401/403 on the default MCP server when the caller sent an OAuth token.
+ *
+ * The OAuth connector (claude.ai, ChatGPT) must use /wp-json/mcp/mcp-oauth-server.
+ * A connector given the MCP Adapter's default URL instead finishes OAuth and then
+ * sends its access token to /wp-json/mcp/mcp-adapter-default-server, which does not
+ * read it, and the adapter answers with a generic permission error. This swaps only
+ * that error for one that names the correct URL.
+ *
+ * It runs on rest_request_after_callbacks, after the route's permission check has
+ * already refused the request, and it only ever returns an error. It never sets or
+ * changes the current user, so it cannot authenticate anything.
+ *
+ * The token is checked with the OAuth library's own verifier (signature, algorithm,
+ * expiry) plus the same audience and issuer the OAuth server checks, so a forged,
+ * expired, refresh or foreign token keeps the original error. The message carries
+ * no part of the token.
+ *
+ * @param mixed                $response Result so far: a WP_Error when the request was refused.
+ * @param array                $handler  Route handler (unused).
+ * @param WP_REST_Request|null $request  Request.
+ * @return mixed The response, or the hint error.
+ */
+function ewpa_oauth_wrong_url_hint( $response, $handler = array(), $request = null ) {
+	unset( $handler );
+
+	if ( ! is_wp_error( $response ) || ! is_object( $request ) || ! method_exists( $request, 'get_route' ) ) {
+		return $response;
+	}
+
+	if ( '/mcp/mcp-adapter-default-server' !== $request->get_route() ) {
+		return $response;
+	}
+
+	$data   = $response->get_error_data();
+	$status = is_array( $data ) && isset( $data['status'] ) ? (int) $data['status'] : 0;
+	if ( ! in_array( $status, array( 401, 403 ), true ) ) {
+		return $response;
+	}
+
+	// Anyone already signed in got a real permission answer; leave it alone. Same
+	// when the OAuth connector is off, since there is no URL to point to.
+	if ( 0 !== get_current_user_id() || ! get_option( 'ewpa_oauth_enabled' ) ) {
+		return $response;
+	}
+
+	if ( ! class_exists( '\WPMedia\MCP\OAuth\Auth\JWT' ) || ! class_exists( '\WPMedia\MCP\OAuth\Auth\SecretManager' ) ) {
+		return $response;
+	}
+
+	$authorization = (string) $request->get_header( 'Authorization' );
+	if ( 0 !== strpos( $authorization, 'Bearer ' ) ) {
+		return $response;
+	}
+
+	$oauth_url = get_rest_url( null, 'mcp/mcp-oauth-server' );
+
+	try {
+		$claims = \WPMedia\MCP\OAuth\Auth\JWT::decode(
+			substr( $authorization, 7 ),
+			\WPMedia\MCP\OAuth\Auth\SecretManager::get_secret()
+		);
+	} catch ( \Throwable $e ) {
+		unset( $e ); // A token the verifier cannot read keeps the original error.
+		return $response;
+	}
+
+	if ( ! is_array( $claims )
+		|| ( $claims['aud'] ?? '' ) !== $oauth_url
+		|| (string) ( $claims['iss'] ?? '' ) !== home_url() ) {
+		return $response;
+	}
+
+	return new WP_Error(
+		'ewpa_oauth_wrong_server_url',
+		sprintf(
+			/* translators: %s: URL of the OAuth MCP server. */
+			__( 'This access token comes from the OAuth connector, which uses a different MCP server URL. Change the connector URL to %s and connect again.', 'enable-abilities-for-mcp' ),
+			esc_url_raw( $oauth_url )
+		),
+		array( 'status' => 401 )
+	);
+}
+
+add_filter( 'rest_request_after_callbacks', 'ewpa_oauth_wrong_url_hint', 10, 3 );
+
 // Backward compat: if option never saved but a key exists, treat it as enabled.
 $ewpa_bearer_on = get_option( 'ewpa_bearer_enabled' );
 if ( false === $ewpa_bearer_on ) {
