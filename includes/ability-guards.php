@@ -500,3 +500,121 @@ function ewpa_check_je_query_type( $stored_type, string $resulting_type ) {
 
 	return true;
 }
+
+/*
+ * ==========================================================================
+ * WOOCOMMERCE PRODUCT DATA
+ * ==========================================================================
+ */
+
+/**
+ * Returns the product meta keys that only WooCommerce may write, in lower case.
+ *
+ * WooCommerce keeps these in sync (the derived _price, the product lookup
+ * table, stock and visibility transients) only when a product is saved through
+ * WC_Product, so a raw meta write leaves the store inconsistent. The list comes
+ * from the internal meta keys of WC_Product_Data_Store_CPT: prices, sale dates,
+ * SKU, stock, visibility, and the totals WooCommerce computes itself.
+ *
+ * @return string[]
+ */
+function ewpa_wc_product_data_keys(): array {
+	return array(
+		'_price',
+		'_regular_price',
+		'_sale_price',
+		'_sale_price_dates_from',
+		'_sale_price_dates_to',
+		'_sku',
+		'_stock',
+		'_manage_stock',
+		'_stock_status',
+		'_backorders',
+		'_visibility',
+		'_featured',
+		'total_sales',
+		'_wc_average_rating',
+		'_wc_rating_count',
+		'_wc_review_count',
+	);
+}
+
+/**
+ * Tells whether a post type holds WooCommerce products.
+ *
+ * @param string $post_type Post type.
+ * @return bool
+ */
+function ewpa_is_wc_product_type( string $post_type ): bool {
+	return in_array( $post_type, array( 'product', 'product_variation' ), true );
+}
+
+/**
+ * Refuses WooCommerce product data in the generic meta writers.
+ *
+ * Keys are compared without case, as the database does.
+ *
+ * @param int      $post_id   Post that receives the meta.
+ * @param string[] $spellings Result of ewpa_meta_key_spellings().
+ * @return true|WP_Error
+ */
+function ewpa_check_wc_product_meta( int $post_id, array $spellings ) {
+	$post = ewpa_resolve_revision( get_post( $post_id ) );
+	if ( ! $post || ! ewpa_is_wc_product_type( (string) $post->post_type ) ) {
+		return true;
+	}
+
+	foreach ( $spellings as $spelling ) {
+		if ( in_array( rtrim( strtolower( $spelling ), ' ' ), ewpa_wc_product_data_keys(), true ) ) {
+			return new WP_Error(
+				'wc_product_data',
+				sprintf(
+					/* translators: %s: meta key */
+					__( 'The meta key "%s" is WooCommerce product data, which WooCommerce keeps in sync only when it saves the product itself. Use the ewpa/wc-update-product ability for prices, sale dates, SKU, stock and status; change other product settings in WooCommerce.', 'enable-abilities-for-mcp' ),
+					$spelling
+				)
+			);
+		}
+	}
+
+	return true;
+}
+
+/**
+ * Tells whether a duplicate must leave out one meta key of its source.
+ *
+ * As in WooCommerce's own duplicate, a copy of a product does not share its
+ * unique identifiers and starts without sales or ratings.
+ *
+ * @param string $post_type Post type of the source.
+ * @param string $key       Meta key.
+ * @return bool
+ */
+function ewpa_wc_duplicate_skips_key( string $post_type, string $key ): bool {
+	return ewpa_is_wc_product_type( $post_type )
+		&& in_array( strtolower( $key ), array( '_sku', '_global_unique_id', 'total_sales', '_wc_average_rating', '_wc_rating_count', '_wc_review_count' ), true );
+}
+
+/**
+ * Adds a duplicated product to WooCommerce's product lookup table.
+ *
+ * The duplicate is written as a post with raw meta, which WooCommerce does not
+ * index by itself. Without WooCommerce, or before 10.8, nothing happens.
+ *
+ * @param int $product_id Product ID.
+ */
+function ewpa_wc_refresh_duplicate( int $product_id ): void {
+	if ( ! function_exists( 'wc_get_product' ) ) {
+		return;
+	}
+
+	$product = wc_get_product( $product_id );
+	$store   = $product && is_callable( array( $product, 'get_data_store' ) ) ? $product->get_data_store() : null;
+	// WC_Data_Store forwards every method call, so ask it whether the method exists.
+	if ( $store && is_callable( array( $store, 'has_callable' ) ) && $store->has_callable( 'refresh_product_lookup_table' ) ) {
+		$store->refresh_product_lookup_table( $product_id );
+	}
+	if ( function_exists( 'wc_delete_product_transients' ) ) {
+		wc_delete_product_transients( $product_id );
+	}
+}
