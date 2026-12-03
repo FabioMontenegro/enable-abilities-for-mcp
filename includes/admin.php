@@ -1785,7 +1785,38 @@ function ewpa_ajax_review_notice(): void {
 	);
 	update_option( 'ewpa_review_notice', $state, false );
 
-	wp_send_json_success();
+	// "Maybe later" just snoozes. The two final answers get a thank-you that the
+	// page swaps in, which is the only place the Ko-fi link appears.
+	if ( 'later' === $review_action ) {
+		wp_send_json_success();
+	}
+
+	wp_send_json_success( array( 'thanks' => ewpa_review_notice_thanks_html() ) );
+}
+
+/**
+ * Returns the thank-you shown after "Leave a review" or "Already reviewed".
+ *
+ * Kept out of the first notice on purpose: one ask at a time.
+ *
+ * @return string Escaped markup.
+ */
+function ewpa_review_notice_thanks_html(): string {
+	$kofi_link = sprintf(
+		'<a href="%1$s" target="_blank" rel="noopener noreferrer" style="color:#047A5C;font-weight:600;">%2$s</a>',
+		esc_url( 'https://ko-fi.com/fabiomontenegro' ),
+		esc_html__( 'buy me a coffee on Ko-fi', 'enable-abilities-for-mcp' )
+	);
+
+	return '<p style="margin:0 0 4px;font-size:14px;"><strong>'
+		. esc_html__( 'Thanks for the support! 💚', 'enable-abilities-for-mcp' )
+		. '</strong></p><p style="margin:0;">'
+		. sprintf(
+			/* translators: %s: link with the text "buy me a coffee on Ko-fi". */
+			esc_html__( 'If you&#8217;d like to go one step further, you can %s.', 'enable-abilities-for-mcp' ),
+			$kofi_link
+		)
+		. ' <em>— Fabio Montenegro</em></p>';
 }
 
 add_action( 'admin_notices', 'ewpa_render_review_notice' );
@@ -1804,7 +1835,7 @@ function ewpa_render_review_notice(): void {
 	?>
 	<div class="notice notice-info" id="ewpa-review-notice" style="border-left-color:#06D6A0;padding:14px 16px;display:flex;gap:14px;align-items:flex-start;">
 		<img src="<?php echo esc_url( EWPA_PLUGIN_URL . 'assets/img/enable-abilities-mark.svg' ); ?>" width="40" height="40" alt="" style="flex-shrink:0;margin-top:2px;" />
-		<div>
+		<div class="ewpa-review-notice-content">
 		<p style="margin:0 0 4px;font-size:14px;">
 			<strong>
 				<?php
@@ -1839,6 +1870,12 @@ function ewpa_render_review_notice(): void {
 		if ( ! notice ) {
 			return;
 		}
+		var busy = false;
+		var hide = function () {
+			notice.style.transition = 'opacity .3s';
+			notice.style.opacity = '0';
+			setTimeout( function () { notice.remove(); }, 300 );
+		};
 		notice.addEventListener( 'click', function ( e ) {
 			var el = e.target.closest( '[data-ewpa-review]' );
 			if ( ! el ) {
@@ -1847,14 +1884,29 @@ function ewpa_render_review_notice(): void {
 			if ( '#' === el.getAttribute( 'href' ) ) {
 				e.preventDefault();
 			}
+			if ( busy ) {
+				return;
+			}
+			busy = true;
+			var reviewAction = el.getAttribute( 'data-ewpa-review' );
 			var body = new URLSearchParams();
 			body.append( 'action', 'ewpa_review_notice' );
 			body.append( 'nonce', '<?php echo esc_js( $nonce ); ?>' );
-			body.append( 'review_action', el.getAttribute( 'data-ewpa-review' ) );
-			fetch( ajaxurl, { method: 'POST', credentials: 'same-origin', body: body } );
-			notice.style.transition = 'opacity .3s';
-			notice.style.opacity = '0';
-			setTimeout( function () { notice.remove(); }, 300 );
+			body.append( 'review_action', reviewAction );
+			var request = fetch( ajaxurl, { method: 'POST', credentials: 'same-origin', body: body } );
+			if ( 'later' === reviewAction ) {
+				hide();
+				return;
+			}
+			// Leave a review / Already reviewed: swap in the thank-you the server returns.
+			request.then( function ( r ) { return r.json(); } ).then( function ( res ) {
+				var content = notice.querySelector( '.ewpa-review-notice-content' );
+				if ( content && res && res.success && res.data && res.data.thanks ) {
+					content.innerHTML = res.data.thanks;
+					return;
+				}
+				hide();
+			} ).catch( hide );
 		} );
 	} )();
 	</script>
