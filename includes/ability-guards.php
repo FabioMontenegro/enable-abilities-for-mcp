@@ -309,7 +309,7 @@ function ewpa_require_dedicated_ability( string $ability ) {
  * Block templates and menu items have dedicated abilities, and turning one off
  * must also close the generic way to make the same change. Elementor Pro custom
  * code can run JavaScript on every page and has no dedicated ability, so it is
- * always refused.
+ * always refused. The types in ewpa_dedicated_data_map() follow the same rule.
  *
  * @param string $post_type Post type slug.
  * @param string $operation create, update or remove.
@@ -332,7 +332,7 @@ function ewpa_check_generic_write( string $post_type, string $operation ) {
 		return ewpa_require_dedicated_ability( $abilities[ $operation ] );
 	}
 
-	return true;
+	return ewpa_check_dedicated_post_type( $post_type, $operation );
 }
 
 /**
@@ -358,6 +358,11 @@ function ewpa_check_generic_update( $post, string $status = '' ) {
 	// Menus show published items only, so any other status takes the item off the site.
 	if ( true === $check && 'nav_menu_item' === $target->post_type && ! in_array( $status, array( '', 'publish', $post->post_status ), true ) ) {
 		$check = ewpa_check_generic_write( 'nav_menu_item', 'remove' );
+	}
+
+	// Some status changes belong to a dedicated ability, such as unenrolling a Tutor LMS student.
+	if ( true === $check && ! in_array( $status, array( '', $post->post_status ), true ) ) {
+		$check = ewpa_check_dedicated_post_type( (string) $target->post_type, 'status' );
 	}
 
 	// Without HPOS the post status is the order status, which only changes with human confirmation.
@@ -428,7 +433,7 @@ function ewpa_meta_key_spellings( int $post_id, string $key ): array {
  * ewpa/elementor-update-element can change any setting of an element, dynamic
  * tags included, so it covers what ewpa/elementor-bind-dynamic-field does and
  * is the one that decides. The code of Elementor Pro custom code is always
- * refused.
+ * refused. Keys in ewpa_dedicated_data_map() need their dedicated ability.
  *
  * @param int      $post_id   Post that receives the meta.
  * @param string[] $spellings Result of ewpa_meta_key_spellings().
@@ -454,6 +459,9 @@ function ewpa_check_generic_meta( int $post_id, array $spellings ) {
 		} elseif ( $post && 'nav_menu_item' === $post->post_type && in_array( $key, array( '_menu_item_type', '_menu_item_object', '_menu_item_object_id' ), true ) ) {
 			// update-menu-item cannot change what an item points to. Pointing it at nothing takes it off the site.
 			$check = ewpa_check_generic_write( 'nav_menu_item', 'remove' );
+		}
+		if ( true === $check ) {
+			$check = ewpa_check_dedicated_meta_key( $key );
 		}
 
 		if ( is_wp_error( $check ) ) {
@@ -496,6 +504,169 @@ function ewpa_check_je_query_type( $stored_type, string $resulting_type ) {
 	}
 	if ( '' === $stored || '' === $resulting ) {
 		return new WP_Error( 'invalid_type', __( 'Could not determine the current type of this query, so it was not changed. Edit it in JetEngine.', 'enable-abilities-for-mcp' ) );
+	}
+
+	return true;
+}
+
+/*
+ * ==========================================================================
+ * DATA OWNED BY DEDICATED ABILITIES
+ * ==========================================================================
+ */
+
+/**
+ * Returns the post types and meta keys that belong to a dedicated ability.
+ *
+ * A generic ability writes them only while that ability is on, because the
+ * dedicated one keeps the plugin's own data in sync or checks more than the
+ * generic one does. Post types are matched exactly and meta key prefixes
+ * without case, both in lowercase here.
+ *
+ * - post_types: type => operation => ability. Operations are create, update,
+ *   status (an update that changes the status) and remove (trash).
+ *   The meta of an event goes through update, so its _Event* keys need
+ *   ewpa/tec-update-event too.
+ * - meta_prefixes: prefix => ability, and optionally a capability the user
+ *   needs as well.
+ *
+ * @return array{post_types: array, meta_prefixes: array}
+ */
+function ewpa_dedicated_data_map(): array {
+	$map = array(
+		'post_types'    => array(
+			'tribe_events'   => array(
+				'create' => 'ewpa/tec-create-event',
+				'update' => 'ewpa/tec-update-event',
+			),
+			'tutor_enrolled' => array(
+				'status' => 'ewpa/tutor-unenroll-user',
+				'remove' => 'ewpa/tutor-unenroll-user',
+			),
+		),
+		'meta_prefixes' => array(
+			'rank_math_'                => array( 'ability' => 'ewpa/update-rankmath' ),
+			'_seopress_'                => array( 'ability' => 'ewpa/update-seopress' ),
+			'_yoast_wpseo_'             => array( 'ability' => 'ewpa/yoast-update-seo' ),
+			'learndash_group_enrolled_' => array(
+				'ability'    => 'ewpa/ld-enroll-user',
+				'capability' => 'manage_options',
+			),
+		),
+	);
+
+	/**
+	 * Filters the data that generic abilities write only while its dedicated ability is on.
+	 *
+	 * @param array $map See ewpa_dedicated_data_map().
+	 */
+	$map = apply_filters( 'ewpa_dedicated_data_map', $map );
+
+	return array(
+		'post_types'    => is_array( $map['post_types'] ?? null ) ? array_change_key_case( $map['post_types'] ) : array(),
+		'meta_prefixes' => is_array( $map['meta_prefixes'] ?? null ) ? array_change_key_case( $map['meta_prefixes'] ) : array(),
+	);
+}
+
+/**
+ * Refuses a generic change to a post type while its dedicated ability is off.
+ *
+ * @param string $post_type Post type slug.
+ * @param string $operation create, update, status or remove.
+ * @return true|WP_Error
+ */
+function ewpa_check_dedicated_post_type( string $post_type, string $operation ) {
+	$abilities = ewpa_dedicated_data_map()['post_types'][ strtolower( $post_type ) ] ?? array();
+	$ability   = is_array( $abilities ) ? ( $abilities[ $operation ] ?? '' ) : '';
+
+	return is_string( $ability ) && '' !== $ability ? ewpa_require_dedicated_ability( $ability ) : true;
+}
+
+/**
+ * Refuses a generic write of a meta key that belongs to a dedicated ability.
+ *
+ * @param string $key Meta key, in any case.
+ * @return true|WP_Error
+ */
+function ewpa_check_dedicated_meta_key( string $key ) {
+	$key = strtolower( $key );
+
+	foreach ( ewpa_dedicated_data_map()['meta_prefixes'] as $prefix => $owner ) {
+		$prefix = (string) $prefix;
+		if ( '' === $prefix || 0 !== strpos( $key, $prefix ) ) {
+			continue;
+		}
+
+		$owner = is_array( $owner ) ? $owner : array( 'ability' => (string) $owner );
+		if ( ! empty( $owner['ability'] ) ) {
+			$check = ewpa_require_dedicated_ability( (string) $owner['ability'] );
+			if ( is_wp_error( $check ) ) {
+				return $check;
+			}
+		}
+		if ( ! empty( $owner['capability'] ) && ! current_user_can( (string) $owner['capability'] ) ) {
+			return new WP_Error(
+				'forbidden',
+				sprintf(
+					/* translators: 1: meta key, 2: capability, 3: ability name */
+					__( 'Writing the meta key "%1$s" needs the %2$s capability, as the ability "%3$s" does.', 'enable-abilities-for-mcp' ),
+					$key,
+					(string) $owner['capability'],
+					(string) ( $owner['ability'] ?? '' )
+				)
+			);
+		}
+	}
+
+	return true;
+}
+
+/**
+ * Refuses Rank Math schema keys, which hold serialized arrays.
+ *
+ * @param string $key Meta key, in any case.
+ * @return true|WP_Error
+ */
+function ewpa_check_rank_math_schema_key( string $key ) {
+	if ( 0 !== strpos( strtolower( $key ), 'rank_math_schema' ) ) {
+		return true;
+	}
+
+	return new WP_Error(
+		'blocked_key',
+		'rank_math_schema_* keys require PHP-serialized arrays. Use ewpa/update-rankmath-schema to write Rank Math schemas safely.'
+	);
+}
+
+/**
+ * Checks the SEO and language fields of create-post and update-post.
+ *
+ * The meta_title and meta_description fields write the keys of the active SEO plugin,
+ * and the language fields of create-post do what ewpa/set-post-language and
+ * ewpa/link-post-translation do. Everything is checked before the post is
+ * written.
+ *
+ * @param array $input Ability input.
+ * @return true|WP_Error
+ */
+function ewpa_check_post_dedicated_fields( array $input ) {
+	$seo_keys = ewpa_get_seo_meta_keys();
+	foreach ( array(
+		'meta_title'       => 'title',
+		'meta_description' => 'description',
+	) as $field => $slot ) {
+		if ( empty( $input[ $field ] ) || empty( $seo_keys[ $slot ] ) ) {
+			continue;
+		}
+		$check = ewpa_check_dedicated_meta_key( (string) $seo_keys[ $slot ] );
+		if ( is_wp_error( $check ) ) {
+			return $check;
+		}
+	}
+
+	// Same condition as create-post uses to set the language.
+	if ( ! empty( $input['language'] ) && ewpa_get_translation_plugin() ) {
+		return ewpa_require_dedicated_ability( empty( $input['translation_of'] ) ? 'ewpa/set-post-language' : 'ewpa/link-post-translation' );
 	}
 
 	return true;

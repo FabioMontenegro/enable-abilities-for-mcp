@@ -484,7 +484,11 @@ function ewpa_check_meta_input( int $post_id, array $meta ) {
 	$denylist = ewpa_get_wp_internal_meta_keys();
 
 	foreach ( array_keys( $meta ) as $key ) {
-		$check = ewpa_check_meta_write( $post_id, sanitize_text_field( (string) $key ), $denylist );
+		$key   = sanitize_text_field( (string) $key );
+		$check = ewpa_check_meta_write( $post_id, $key, $denylist );
+		if ( true === $check ) {
+			$check = ewpa_check_rank_math_schema_key( $key );
+		}
 		if ( is_wp_error( $check ) ) {
 			return $check;
 		}
@@ -1855,7 +1859,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/create-post',
 			array(
 				'label'               => __( 'Create Post', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Creates a new blog post. Accepts title, HTML content, excerpt, categories, tags, featured image, and status. Defaults to draft.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Creates a new blog post. Accepts title, HTML content, excerpt, categories, tags, featured image, and status. Defaults to draft. meta_title, meta_description and meta keys of Rank Math, SEOPress or Yoast need their dedicated SEO ability on, language needs ewpa/set-post-language and translation_of needs ewpa/link-post-translation; rank_math_schema keys are always refused.', 'enable-abilities-for-mcp' ),
 				'category'            => 'content-management',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -1995,6 +1999,12 @@ function ewpa_register_custom_abilities(): void {
 						}
 					}
 
+					// SEO fields and language links that belong to a dedicated ability, before anything is written.
+					$dedicated_check = ewpa_check_post_dedicated_fields( $input );
+					if ( is_wp_error( $dedicated_check ) ) {
+						return $dedicated_check;
+					}
+
 					$post_id = wp_insert_post( $post_data, true );
 
 					if ( is_wp_error( $post_id ) ) {
@@ -2065,7 +2075,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/update-post',
 			array(
 				'label'               => __( 'Update Post', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Updates an existing post. Only the provided fields are modified, others remain unchanged. Block templates and menu items cannot be changed while their dedicated ability is off, and Elementor custom code never can.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Updates an existing post. Only the provided fields are modified, others remain unchanged. Block templates and menu items cannot be changed while their dedicated ability is off, and Elementor custom code never can. SEO fields of Rank Math, SEOPress and Yoast, The Events Calendar events, LearnDash group enrollments (which also need manage_options) and the status of Tutor LMS enrollments cannot be changed while their dedicated ability is off. meta_title and meta_description follow the same rule.', 'enable-abilities-for-mcp' ),
 				'category'            => 'content-management',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -2162,6 +2172,9 @@ function ewpa_register_custom_abilities(): void {
 					}
 
 					$guard = ewpa_check_generic_update( $post, $post_data['post_status'] ?? '' );
+					if ( true === $guard ) {
+						$guard = ewpa_check_post_dedicated_fields( $input );
+					}
 					if ( is_wp_error( $guard ) ) {
 						return $guard;
 					}
@@ -2213,7 +2226,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/delete-post',
 			array(
 				'label'               => __( 'Delete Post', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Moves a post, page or other item to the trash. It never deletes permanently: force_delete is refused, and so are items that cannot go to the trash or are already in it. Delete those in wp-admin.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Moves a post, page or other item to the trash. It never deletes permanently: force_delete is refused, and so are items that cannot go to the trash or are already in it. Delete those in wp-admin. Tutor LMS enrollments need ewpa/tutor-unenroll-user.', 'enable-abilities-for-mcp' ),
 				'category'            => 'content-management',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -2999,7 +3012,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/duplicate-post',
 			array(
 				'label'               => __( 'Duplicate Post / Page / CPT', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Creates an exact copy of any post, page, or custom post type item — including all post meta (ACF, SEO, featured image) and taxonomy terms. The duplicate is saved as draft by default. Returns the new post ID and edit URL. Block templates and menu items cannot be duplicated while their dedicated ability is off, and Elementor custom code never can.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Creates an exact copy of any post, page, or custom post type item — including all post meta (ACF, SEO, featured image) and taxonomy terms. The duplicate is saved as draft by default. Returns the new post ID and edit URL. Block templates, menu items and events of The Events Calendar cannot be duplicated while their dedicated ability is off, and Elementor custom code never can. Meta that belongs to a dedicated ability that is off (Rank Math, SEOPress, Yoast, LearnDash group enrollments) is not copied and is listed in skipped_meta_keys.', 'enable-abilities-for-mcp' ),
 				'category'            => 'content-management',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -3087,6 +3100,7 @@ function ewpa_register_custom_abilities(): void {
 						return $new_id;
 					}
 
+					$skipped_meta = array();
 					if ( $copy_meta ) {
 						$skip = array( '_edit_lock', '_edit_last', '_wp_old_slug', '_wp_old_date' );
 						// The copy belongs to the caller, who can then read every key of it:
@@ -3099,8 +3113,15 @@ function ewpa_register_custom_abilities(): void {
 							if ( $withhold_protected && is_protected_meta( (string) $key, 'post' ) ) {
 								continue;
 							}
+							// Data of a dedicated ability that is off, or that the user may not write, stays behind.
+							if ( true !== ewpa_check_dedicated_meta_key( (string) $key ) ) {
+								$skipped_meta[] = (string) $key;
+								continue;
+							}
 							foreach ( $values as $value ) {
-								add_post_meta( $new_id, $key, wp_slash( $value ) );
+								// get_post_meta() without a key returns serialized values, and add_post_meta()
+								// would serialize them again. It also unslashes, so slash the value.
+								add_post_meta( $new_id, $key, wp_slash( maybe_unserialize( $value ) ) );
 							}
 						}
 					}
@@ -3122,7 +3143,7 @@ function ewpa_register_custom_abilities(): void {
 					// group taxonomy would make deleting the duplicate unlink the original.
 					ewpa_multilanguage_copy_post_language( $post_id, (int) $new_id );
 
-					return array(
+					$result = array(
 						'new_post_id' => $new_id,
 						'title'       => $title,
 						'status'      => $status,
@@ -3130,6 +3151,11 @@ function ewpa_register_custom_abilities(): void {
 						'edit_url'    => get_edit_post_link( $new_id, 'raw' ),
 						'source_id'   => $post_id,
 					);
+					if ( $skipped_meta ) {
+						$result['skipped_meta_keys'] = $skipped_meta;
+					}
+
+					return $result;
 				},
 				'meta'                => array(
 					'show_in_rest' => true,
@@ -5175,7 +5201,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/update-post-meta',
 			array(
 				'label'               => __( 'Update Post Meta', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Writes any post meta field by exact key. Use this when you know the exact meta key required by a specific SEO plugin or custom field (e.g. _genesis_title for The SEO Framework, _seopress_titles_title for SEOPress). Requires edit_post capability on the target post. Protected keys (leading underscore) require a site administrator, or an explicit authorization of that key for that user (register_post_meta auth_callback or the auth_post_meta_{key} filter). Elementor page data (_elementor_* keys), block templates and menu items cannot be changed while their dedicated ability is off, and Elementor custom code never can.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Writes any post meta field by exact key. Use this when you know the exact meta key required by a specific SEO plugin or custom field (e.g. _genesis_title for The SEO Framework, _seopress_titles_title for SEOPress). Requires edit_post capability on the target post. Protected keys (leading underscore) require a site administrator, or an explicit authorization of that key for that user (register_post_meta auth_callback or the auth_post_meta_{key} filter). Elementor page data (_elementor_* keys), block templates and menu items cannot be changed while their dedicated ability is off, and Elementor custom code never can. SEO fields of Rank Math, SEOPress and Yoast, The Events Calendar events, LearnDash group enrollments (which also need manage_options) and the status of Tutor LMS enrollments cannot be changed while their dedicated ability is off. rank_math_schema keys are always refused.', 'enable-abilities-for-mcp' ),
 				'category'            => 'content-management',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -5240,11 +5266,9 @@ function ewpa_register_custom_abilities(): void {
 						return $meta_check;
 					}
 
-					if ( str_starts_with( $meta_key, 'rank_math_schema' ) ) {
-						return new WP_Error(
-							'blocked_key',
-							'rank_math_schema_* keys require PHP-serialized arrays. Use ewpa/update-rankmath-schema to write Rank Math schemas safely.'
-						);
+					$schema_check = ewpa_check_rank_math_schema_key( $meta_key );
+					if ( is_wp_error( $schema_check ) ) {
+						return $schema_check;
 					}
 
 					update_post_meta( $post_id, $meta_key, wp_slash( $meta_value ) );
@@ -6050,7 +6074,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/create-cpt-item',
 			array(
 				'label'               => __( 'Create CPT Item', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Creates a new item in a custom post type. Content is optional as some CPTs store data in custom fields instead.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Creates a new item in a custom post type. Content is optional as some CPTs store data in custom fields instead. SEO fields of Rank Math, SEOPress and Yoast, The Events Calendar events, LearnDash group enrollments (which also need manage_options) and the status of Tutor LMS enrollments cannot be changed while their dedicated ability is off. rank_math_schema keys are always refused.', 'enable-abilities-for-mcp' ),
 				'category'            => 'cpt-management',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -6252,7 +6276,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/update-cpt-item',
 			array(
 				'label'               => __( 'Update CPT Item', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Updates an existing custom post type item. Only provided fields are modified (partial update).', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Updates an existing custom post type item. Only provided fields are modified (partial update). SEO fields of Rank Math, SEOPress and Yoast, The Events Calendar events, LearnDash group enrollments (which also need manage_options) and the status of Tutor LMS enrollments cannot be changed while their dedicated ability is off. rank_math_schema keys are always refused.', 'enable-abilities-for-mcp' ),
 				'category'            => 'cpt-management',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -6449,7 +6473,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/delete-cpt-item',
 			array(
 				'label'               => __( 'Delete CPT Item', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Moves a custom post type item to the trash. It never deletes permanently: force_delete is refused, and so are items that cannot go to the trash or are already in it. Delete those in wp-admin.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Moves a custom post type item to the trash. It never deletes permanently: force_delete is refused, and so are items that cannot go to the trash or are already in it. Delete those in wp-admin. Tutor LMS enrollments need ewpa/tutor-unenroll-user.', 'enable-abilities-for-mcp' ),
 				'category'            => 'cpt-management',
 				'input_schema'        => array(
 					'type'       => 'object',

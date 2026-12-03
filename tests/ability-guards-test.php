@@ -171,8 +171,33 @@ function absint( $value ) {
 	return abs( (int) $value );
 }
 
+/**
+ * Same test as core: a string that holds a serialized value.
+ */
+function is_serialized( $data ) {
+	return is_string( $data ) && ( 'N;' === trim( $data ) || 1 === preg_match( '/^([adObis]):|^b:[01];/', trim( $data ) ) ) && false !== @unserialize( trim( $data ), array( 'allowed_classes' => false ) ); // phpcs:ignore
+}
+
 function maybe_unserialize( $value ) {
-	return $value;
+	return is_serialized( $value ) ? unserialize( trim( $value ), array( 'allowed_classes' => false ) ) : $value; // phpcs:ignore
+}
+
+/**
+ * Same as core: arrays and objects are serialized, and so is a string that is already serialized.
+ */
+function maybe_serialize( $value ) {
+	return is_array( $value ) || is_object( $value ) || is_serialized( $value ) ? serialize( $value ) : $value; // phpcs:ignore
+}
+
+/**
+ * Stores meta values the way the database does: serialized, and read back raw
+ * by get_post_meta() without a key. Off unless a test turns it on.
+ *
+ * @param mixed $value Unslashed value.
+ * @return mixed
+ */
+function ewpa_stored_meta_value( $value ) {
+	return empty( $GLOBALS['ewpa_real_meta'] ) ? $value : maybe_serialize( $value );
 }
 
 function get_option( $name, $default = false ) {
@@ -409,7 +434,7 @@ function add_post_meta( $post_id, $key, $value ) {
 	$GLOBALS['ewpa_meta'][] = array(
 		'post_id' => (int) ( $parent ? $parent : $post_id ),
 		'key'     => wp_unslash( $key ),
-		'value'   => wp_unslash( $value ),
+		'value'   => ewpa_stored_meta_value( wp_unslash( $value ) ),
 	);
 	return true;
 }
@@ -420,7 +445,7 @@ function update_post_meta( $post_id, $key, $value ) {
 	$updated = false;
 	foreach ( $GLOBALS['ewpa_meta'] as $index => $row ) {
 		if ( $row['post_id'] === $post_id && ewpa_collation( $row['key'] ) === ewpa_collation( wp_unslash( $key ) ) ) {
-			$GLOBALS['ewpa_meta'][ $index ]['value'] = wp_unslash( $value );
+			$GLOBALS['ewpa_meta'][ $index ]['value'] = ewpa_stored_meta_value( wp_unslash( $value ) );
 			$updated                                 = true;
 		}
 	}
@@ -437,7 +462,11 @@ function get_post_meta( $post_id, $key = '', $single = false ) {
 	if ( '' === $key ) {
 		return $all;
 	}
-	return $single ? ( $all[ $key ][0] ?? '' ) : ( $all[ $key ] ?? array() );
+	$values = $all[ $key ] ?? array();
+	if ( ! empty( $GLOBALS['ewpa_real_meta'] ) ) {
+		$values = array_map( 'maybe_unserialize', $values );
+	}
+	return $single ? ( $values[0] ?? '' ) : $values;
 }
 
 /**
@@ -639,9 +668,12 @@ function ewpa_is_ability_enabled( $key ) {
 }
 
 function ewpa_get_seo_meta_keys() {
-	return array(
-		'title'       => 'seo_title',
-		'description' => 'seo_desc',
+	return apply_filters(
+		'ewpa_seo_meta_keys',
+		array(
+			'title'       => 'seo_title',
+			'description' => 'seo_desc',
+		)
 	);
 }
 
@@ -906,6 +938,11 @@ function ewpa_check_not_deleted( string $label, string $ability, int $post_id, s
 ewpa_reset();
 ewpa_register_custom_abilities();
 ewpa_register_menu_abilities();
+
+// Other suites reuse these doubles and helpers without running the cases below.
+if ( defined( 'EWPA_HARNESS_ONLY' ) ) {
+	return;
+}
 
 /*
  * ==========================================================================
