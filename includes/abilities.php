@@ -2180,7 +2180,7 @@ function ewpa_register_custom_abilities(): void {
 
 					$guard = ewpa_check_generic_update( $post, $post_data['post_status'] ?? '' );
 					if ( true === $guard ) {
-						$guard = ewpa_check_post_dedicated_fields( $input );
+						$guard = ewpa_check_post_dedicated_fields( $input, false );
 					}
 					if ( is_wp_error( $guard ) ) {
 						return $guard;

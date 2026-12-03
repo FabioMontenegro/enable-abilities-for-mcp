@@ -461,6 +461,10 @@ function ewpa_check_generic_meta( int $post_id, array $spellings ) {
 			$check = ewpa_check_generic_write( 'nav_menu_item', 'remove' );
 		}
 		if ( true === $check ) {
+			// Schemas are refused whatever update-rankmath says, so they keep their own code.
+			$check = ewpa_check_rank_math_schema_key( $key );
+		}
+		if ( true === $check ) {
 			$check = ewpa_check_dedicated_meta_key( $key );
 		}
 
@@ -646,16 +650,23 @@ function ewpa_check_rank_math_schema_key( string $key ) {
  * ewpa/link-post-translation do. Everything is checked before the post is
  * written.
  *
- * @param array $input Ability input.
+ * With no SEO plugin active, ewpa_get_seo_meta_keys() falls back to the Yoast
+ * keys. No plugin reads them then, so they are not Yoast's data and stay open.
+ *
+ * @param array $input          Ability input.
+ * @param bool  $check_language Whether the input can set a language (create-post only).
  * @return true|WP_Error
  */
-function ewpa_check_post_dedicated_fields( array $input ) {
+function ewpa_check_post_dedicated_fields( array $input, bool $check_language = true ) {
 	$seo_keys = ewpa_get_seo_meta_keys();
 	foreach ( array(
 		'meta_title'       => 'title',
 		'meta_description' => 'description',
 	) as $field => $slot ) {
 		if ( empty( $input[ $field ] ) || empty( $seo_keys[ $slot ] ) ) {
+			continue;
+		}
+		if ( 0 === strpos( strtolower( (string) $seo_keys[ $slot ] ), '_yoast_wpseo_' ) && ! defined( 'WPSEO_VERSION' ) ) {
 			continue;
 		}
 		$check = ewpa_check_dedicated_meta_key( (string) $seo_keys[ $slot ] );
@@ -665,7 +676,7 @@ function ewpa_check_post_dedicated_fields( array $input ) {
 	}
 
 	// Same condition as create-post uses to set the language.
-	if ( ! empty( $input['language'] ) && ewpa_get_translation_plugin() ) {
+	if ( $check_language && ! empty( $input['language'] ) && ewpa_get_translation_plugin() ) {
 		return ewpa_require_dedicated_ability( empty( $input['translation_of'] ) ? 'ewpa/set-post-language' : 'ewpa/link-post-translation' );
 	}
 

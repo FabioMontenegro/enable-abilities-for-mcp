@@ -188,6 +188,26 @@ foreach ( array( '_genesis_title', '_aioseo_description', 'plain_seo' ) as $ewpa
 	ewpa_dd_allowed( "seo_{$ewpa_key}_stays_open", $ewpa_all_seo_off, 'update-post-meta', array( 'post_id' => 10, 'meta_key' => $ewpa_key, 'meta_value' => 'Good' ), ewpa_dd_meta_is( 10, $ewpa_key, 'Good' ) );
 }
 
+// With no SEO plugin, meta_title falls back to the Yoast keys, which no plugin owns yet: they stay open.
+$ewpa_fallback_keys = static function () {
+	ewpa_dd_seo_keys( '_yoast_wpseo_title', '_yoast_wpseo_metadesc' );
+};
+ewpa_dd_allowed(
+	'seo_create_post_meta_title_without_seo_plugin_stays_open',
+	$ewpa_all_seo_off,
+	'create-post',
+	array( 'title' => 'T', 'content' => 'C', 'meta_title' => 'Good' ),
+	static function ( $result ) {
+		return 'Good' === get_post_meta( $result['post_id'], '_yoast_wpseo_title', true );
+	},
+	1,
+	$ewpa_fallback_keys
+);
+ewpa_dd_allowed( 'seo_update_post_meta_title_without_seo_plugin_stays_open', $ewpa_all_seo_off, 'update-post', array( 'post_id' => 10, 'meta_title' => 'Good' ), ewpa_dd_meta_is( 10, '_yoast_wpseo_title', 'Good' ), 1, $ewpa_fallback_keys );
+
+// From here on Yoast is active, so its keys belong to yoast-update-seo.
+define( 'WPSEO_VERSION', 'test' );
+
 // meta_title and meta_description of create-post and update-post write the key of the active SEO plugin.
 foreach ( array(
 	'update-rankmath'  => array( 'rank_math_title', 'rank_math_description' ),
@@ -251,6 +271,9 @@ foreach ( array( 'rank_math_schema_Article', 'RANK_MATH_SCHEMA_FAQPage', 'Rank_M
 	ewpa_dd_refused( "schema_update_cpt_item_{$ewpa_key}_is_refused", array(), 'update-cpt-item', array( 'post_id' => 12, 'meta' => array( $ewpa_key => 'x' ) ), 'blocked_key' );
 	ewpa_dd_refused( "schema_update_post_meta_{$ewpa_key}_is_refused", array(), 'update-post-meta', array( 'post_id' => 10, 'meta_key' => $ewpa_key, 'meta_value' => 'x' ), 'blocked_key' );
 }
+// The schema refusal keeps its own code even when update-rankmath is off.
+ewpa_dd_refused( 'schema_update_post_meta_keeps_blocked_key_with_rankmath_off', array( 'update-rankmath' ), 'update-post-meta', array( 'post_id' => 10, 'meta_key' => 'rank_math_schema_Article', 'meta_value' => 'x' ), 'blocked_key' );
+ewpa_dd_refused( 'schema_update_cpt_item_keeps_blocked_key_with_rankmath_off', array( 'update-rankmath' ), 'update-cpt-item', array( 'post_id' => 12, 'meta' => array( 'rank_math_schema_Article' => 'x' ) ), 'blocked_key' );
 ewpa_dd_allowed( 'schema_other_rank_math_keys_still_work', array(), 'update-cpt-item', array( 'post_id' => 12, 'meta' => array( 'rank_math_title' => 'Good' ) ), ewpa_dd_meta_is( 12, 'rank_math_title', 'Good' ) );
 
 /*
@@ -334,6 +357,8 @@ ewpa_dd_allowed(
 	}
 );
 ewpa_dd_allowed( 'language_create_post_without_a_language_stays_open', array( 'set-post-language', 'link-post-translation' ), 'create-post', array( 'title' => 'T', 'content' => 'C' ) );
+// update-post has no language field and ignores one it receives, as before.
+ewpa_dd_allowed( 'language_update_post_ignores_a_language_field', array( 'set-post-language', 'link-post-translation' ), 'update-post', array( 'post_id' => 10, 'title' => 'New', 'language' => 'it' ) );
 
 /*
  * ==========================================================================
