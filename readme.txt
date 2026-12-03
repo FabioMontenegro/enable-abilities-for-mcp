@@ -5,7 +5,7 @@ Tags: mcp, ai, rest-api, content-management, woocommerce
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 3.0.0
+Stable tag: 3.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -264,6 +264,19 @@ Yes — strict OAuth clients require a direct `200` on `/.well-known/oauth-autho
 
 == Changelog ==
 
+= 3.1.0 =
+Generic abilities now leave the data of a dedicated ability to that ability, and WooCommerce product data goes through WooCommerce.
+
+* New: after "Leave a review" or "Already reviewed", the review request notice says thanks and links to Ko-fi for anyone who wants to support the plugin.
+* New: `ewpa/wc-update-product` sets the SKU (`sku`) and the sale dates (`date_on_sale_from`, `date_on_sale_to`).
+* New: when an OAuth connector calls the default MCP server URL instead of the connector URL, the error says which URL to use. It never signs the request in.
+* Changed: the generic abilities refuse WooCommerce product data on products and variations (prices, sale dates, SKU, stock, visibility, the featured flag, sales and rating totals) and the status of a variation. Use `ewpa/wc-update-product`, which saves through WooCommerce and keeps prices, stock and the product lookup table in sync. If an automation sets prices with `ewpa/update-cpt-item` or `ewpa/update-post-meta`, switch it to `ewpa/wc-update-product`.
+* Changed: `ewpa/duplicate-post` gives a copy of a product no SKU, sales or ratings, as WooCommerce's own duplicate does.
+* Security: while a dedicated ability is off, generic abilities cannot do its job. This covers the SEO fields of Rank Math, SEOPress and Yoast (including `meta_title` and `meta_description` of `ewpa/create-post` and `ewpa/update-post`), events of The Events Calendar, LearnDash group enrollments in a course (which also need `manage_options`), the status and trashing of Tutor LMS enrollments, and the language and translation link of `ewpa/create-post`. With no SEO plugin active, `meta_title` and `meta_description` work as before. The `ewpa_dedicated_data_map` filter adjusts the list.
+* Security: `ewpa/duplicate-post` leaves out the meta of a dedicated ability that is off and lists it in `skipped_meta_keys`.
+* Security: every generic meta writer refuses `rank_math_schema` keys in any letter case, as `ewpa/update-post-meta` already did.
+* Fixed: `ewpa/duplicate-post` stored array meta serialized twice, so the copy's fields came back as text.
+
 = 3.0.0 =
 Security release. Text that visitors and customers write, such as comments and order notes, can carry instructions meant for an AI agent (indirect prompt injection). Abilities that publish or change things on the site from that kind of input now need a person to confirm the change, and several permission gaps are closed. Some abilities respond differently, so check any automation that uses them.
 
@@ -393,6 +406,9 @@ Security release. Text that visitors and customers write, such as comments and o
 * See [changelog.txt](https://plugins.trac.wordpress.org/browser/enable-abilities-for-mcp/trunk/changelog.txt) for the full history of older versions.
 
 == Upgrade Notice ==
+
+= 3.1.0 =
+Generic abilities now refuse WooCommerce product data and the data of dedicated abilities that are turned off. If an automation sets product prices with update-cpt-item or update-post-meta, switch it to wc-update-product.
 
 = 3.0.0 =
 Security release. Replies, comment approvals and edits, and order status changes now need a person to confirm them in wp-admin, and deletion only uses the trash. Check any automation that relies on these abilities.
