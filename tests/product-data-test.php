@@ -994,6 +994,18 @@ ewpa_check_product_data_refused( 'create_cpt_item_refuses_a_product_price', 'cre
 ewpa_check_product_data_refused( 'update_cpt_item_refuses_a_product_stock_status', 'update-cpt-item', array( 'post_id' => 80, 'title' => 'Renamed', 'meta' => array( '_stock_status' => 'outofstock' ) ) );
 ewpa_check_product_data_refused( 'update_cpt_item_refuses_a_product_sku_in_any_case', 'update-cpt-item', array( 'post_id' => 80, 'meta' => array( '_SKU' => 'Z' ) ) );
 
+// A variation's status decides the parent's price range, which WooCommerce syncs only when it saves the variation.
+ewpa_reset();
+$ewpa_before = $GLOBALS['ewpa_db'][81]['post_status'];
+$result      = ewpa_run( 'update-post', array( 'post_id' => 81, 'status' => 'draft' ) );
+ewpa_check( 'update_post_refuses_a_variation_status_change', ewpa_is_error( $result, 'wc_product_data', 'ewpa/wc-update-product' ) && $ewpa_before === $GLOBALS['ewpa_db'][81]['post_status'] );
+ewpa_reset();
+$result = ewpa_run( 'update-post', array( 'post_id' => 81, 'title' => 'Blue' ) );
+ewpa_check( 'update_post_still_edits_a_variation_without_a_status_change', ! is_wp_error( $result ) && 'Blue' === $GLOBALS['ewpa_db'][81]['post_title'] );
+ewpa_reset();
+$result = ewpa_run( 'update-post', array( 'post_id' => 80, 'status' => 'draft' ) );
+ewpa_check( 'update_post_still_changes_a_product_status', ! is_wp_error( $result ) && 'draft' === $GLOBALS['ewpa_db'][80]['post_status'] );
+
 // Other meta of a product, and the same keys on other types, are written as before.
 ewpa_reset();
 $result = ewpa_run( 'update-post-meta', array( 'post_id' => 80, 'meta_key' => 'note', 'meta_value' => 'changed' ) );

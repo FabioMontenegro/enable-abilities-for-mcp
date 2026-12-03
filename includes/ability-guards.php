@@ -365,6 +365,11 @@ function ewpa_check_generic_update( $post, string $status = '' ) {
 		$check = ewpa_check_dedicated_post_type( (string) $target->post_type, 'status' );
 	}
 
+	// A variation's status sets the parent's price range, which WooCommerce syncs only when it saves the variation.
+	if ( true === $check && 'product_variation' === $target->post_type && ! in_array( $status, array( '', $post->post_status ), true ) ) {
+		$check = new WP_Error( 'wc_product_data', __( 'The status of a product variation decides the price range of its product, which WooCommerce keeps in sync only when it saves the variation itself. Use the ewpa/wc-update-product ability to change it.', 'enable-abilities-for-mcp' ) );
+	}
+
 	// Without HPOS the post status is the order status, which only changes with human confirmation.
 	if ( true === $check && ewpa_is_order_post_type( $target->post_type ) && ! in_array( $status, array( '', $post->post_status ), true ) ) {
 		$check = new WP_Error( 'order_status_not_allowed', __( 'This ability cannot change the status of an order. Use ewpa/wc-update-order-status, which asks a person to confirm the change, or edit the order in wp-admin.', 'enable-abilities-for-mcp' ) );
