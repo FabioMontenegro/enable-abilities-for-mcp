@@ -3,7 +3,7 @@ Contributors: fabiomontenegro1987
 Donate link: https://ko-fi.com/fabiomontenegro
 Tags: mcp, ai, rest-api, content-management, woocommerce
 Requires at least: 6.9
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 8.0
 Stable tag: 3.1.0
 License: GPLv2 or later
