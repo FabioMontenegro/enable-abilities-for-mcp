@@ -102,6 +102,24 @@ function ewpa_user_can_read( string $ability, string $capability, string $previo
 }
 
 /**
+ * Tells whether the current user holds the read capability itself.
+ *
+ * The ewpa_user_can_read() check also admits the previous capability, and for
+ * WooCommerce that one (edit_products, edit_shop_orders) is granted to marketplace vendors:
+ * it covers the type, not every object in it. Only the read capability, or the
+ * one a site set through the filter, may read every product or order; anyone
+ * let in by the previous capability alone must be checked object by object, as
+ * the WooCommerce REST API does.
+ *
+ * @param string $ability    Ability name.
+ * @param string $capability Read capability this ability asks for now.
+ * @return bool
+ */
+function ewpa_user_holds_read_capability( string $ability, string $capability ): bool {
+	return current_user_can( ewpa_ability_capability( $ability, $capability ) );
+}
+
+/**
  * Returns the non-public post types that the CPT abilities may still manage.
  *
  * `public` and `show_in_rest` describe front-end visibility and REST exposure,
@@ -7320,6 +7338,12 @@ function ewpa_register_custom_abilities(): void {
 						$query_args['category'] = array( $category );
 					}
 
+					// edit_products alone (a marketplace vendor) lists every published
+					// product, but only its own private, draft or pending ones.
+					if ( 'publish' !== $status && ! ewpa_user_holds_read_capability( 'ewpa/wc-get-products', 'read_private_products' ) ) {
+						$query_args['author'] = get_current_user_id();
+					}
+
 					$products = wc_get_products( $query_args );
 					$items    = array();
 
@@ -7374,7 +7398,15 @@ function ewpa_register_custom_abilities(): void {
 					'required'   => array( 'product_id' ),
 				),
 				'permission_callback' => function ( $args ) {
-					return ewpa_user_can_read( 'ewpa/wc-get-product', 'read_private_products', 'edit_products' );
+					if ( ! ewpa_user_can_read( 'ewpa/wc-get-product', 'read_private_products', 'edit_products' ) ) {
+						return false;
+					}
+					if ( ewpa_user_holds_read_capability( 'ewpa/wc-get-product', 'read_private_products' ) ) {
+						return true;
+					}
+					// edit_products alone (a marketplace vendor) reaches only the products
+					// WordPress lets this user read: not another vendor's private product or draft.
+					return ewpa_check_post_permission( $args, 'read_post', 'product_id' );
 				},
 				'execute_callback'    => function ( $args ) {
 					$product_id = intval( $args['product_id'] );
@@ -7663,7 +7695,13 @@ function ewpa_register_custom_abilities(): void {
 					),
 				),
 				'permission_callback' => function ( $args ) {
-					return ewpa_user_can_read( 'ewpa/wc-get-orders', 'read_private_shop_orders', 'edit_shop_orders' );
+					if ( ! ewpa_user_can_read( 'ewpa/wc-get-orders', 'read_private_shop_orders', 'edit_shop_orders' ) ) {
+						return false;
+					}
+					// Orders belong to customers, so edit_shop_orders alone, kept for
+					// compatibility, also needs edit_others_shop_orders, as editing them does.
+					return ewpa_user_holds_read_capability( 'ewpa/wc-get-orders', 'read_private_shop_orders' )
+						|| current_user_can( 'edit_others_shop_orders' );
 				},
 				'execute_callback'    => function ( $args ) {
 					$status   = isset( $args['status'] ) ? sanitize_text_field( $args['status'] ) : 'any';
@@ -7744,7 +7782,13 @@ function ewpa_register_custom_abilities(): void {
 					'required'   => array( 'order_id' ),
 				),
 				'permission_callback' => function ( $args ) {
-					return ewpa_user_can_read( 'ewpa/wc-get-order', 'read_private_shop_orders', 'edit_shop_orders' );
+					if ( ! ewpa_user_can_read( 'ewpa/wc-get-order', 'read_private_shop_orders', 'edit_shop_orders' ) ) {
+						return false;
+					}
+					// Orders belong to customers, so edit_shop_orders alone, kept for
+					// compatibility, also needs edit_others_shop_orders, as editing them does.
+					return ewpa_user_holds_read_capability( 'ewpa/wc-get-order', 'read_private_shop_orders' )
+						|| current_user_can( 'edit_others_shop_orders' );
 				},
 				'execute_callback'    => function ( $args ) {
 					$order_id = intval( $args['order_id'] );

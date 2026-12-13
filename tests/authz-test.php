@@ -333,7 +333,14 @@ function current_user_can( $capability, ...$args ) {
 
 	switch ( $capability ) {
 		case 'read_post':
-			return 'publish' === $post->post_status || $own || in_array( $type->cap->edit_others_posts, $caps, true );
+			if ( 'publish' === $post->post_status || $own ) {
+				return true;
+			}
+			// map_meta_cap(): someone else's private post needs read_private_*, any
+			// other non-public status falls back to edit_others_*.
+			return 'private' === $post->post_status
+				? in_array( $type->cap->read_private_posts, $caps, true )
+				: in_array( $type->cap->edit_others_posts, $caps, true );
 		case 'publish_post':
 			return in_array( $type->cap->publish_posts, $caps, true )
 				&& ( $own || in_array( $type->cap->edit_others_posts, $caps, true ) );
@@ -610,10 +617,11 @@ function ewpa_fake_post_type( string $name, string $suffix, bool $plain = false 
 		'public'       => true,
 		'show_in_rest' => true,
 		'cap'          => (object) array(
-			'edit_posts'        => $plain ? 'edit_posts' : 'edit_' . $suffix,
-			'create_posts'      => $plain ? 'edit_posts' : 'edit_' . $suffix,
-			'edit_others_posts' => $plain ? 'edit_others_posts' : 'edit_others_' . $suffix,
-			'publish_posts'     => $plain ? 'publish_posts' : 'publish_' . $suffix,
+			'edit_posts'         => $plain ? 'edit_posts' : 'edit_' . $suffix,
+			'create_posts'       => $plain ? 'edit_posts' : 'edit_' . $suffix,
+			'edit_others_posts'  => $plain ? 'edit_others_posts' : 'edit_others_' . $suffix,
+			'publish_posts'      => $plain ? 'publish_posts' : 'publish_' . $suffix,
+			'read_private_posts' => $plain ? 'read_private_posts' : 'read_private_' . $suffix,
 		),
 		'labels'       => (object) array( 'singular_name' => ucfirst( $name ) ),
 	);
@@ -2632,8 +2640,10 @@ foreach ( $ewpa_wc_reads as $ewpa_wc_ability => $ewpa_wc_cap ) {
  * would have been locked out the day the requirement changed.
  */
 foreach ( array( 'ewpa/wc-get-orders', 'ewpa/wc-get-order' ) as $ewpa_wc_ability ) {
+	// Orders belong to customers, so the previous capability only ever reached
+	// them together with edit_others_shop_orders (3.1.1, vendor report).
 	ewpa_reset();
-	$GLOBALS['ewpa_caps'] = array( 'read', 'edit_shop_orders' );
+	$GLOBALS['ewpa_caps'] = array( 'read', 'edit_shop_orders', 'edit_others_shop_orders' );
 	ewpa_check(
 		str_replace( array( 'ewpa/', '-' ), array( '', '_' ), $ewpa_wc_ability ) . '_still_allows_the_previous_capability',
 		true === ewpa_callback_permission( $ewpa_wc_ability )
@@ -2641,11 +2651,12 @@ foreach ( array( 'ewpa/wc-get-orders', 'ewpa/wc-get-order' ) as $ewpa_wc_ability
 }
 
 foreach ( array( 'ewpa/wc-get-products', 'ewpa/wc-get-product' ) as $ewpa_wc_ability ) {
-	ewpa_reset();
-	$GLOBALS['ewpa_caps'] = array( 'read', 'edit_products' );
+	// wc-get-product checks the product for this capability (T5), so it gets a
+	// published one, which the previous capability always reached.
+	ewpa_product_fixtures();
 	ewpa_check(
 		str_replace( array( 'ewpa/', '-' ), array( '', '_' ), $ewpa_wc_ability ) . '_still_allows_the_previous_capability',
-		true === ewpa_callback_permission( $ewpa_wc_ability )
+		true === ewpa_callback_permission( $ewpa_wc_ability, array( 'product_id' => 300 ) )
 	);
 }
 
@@ -3382,6 +3393,128 @@ ewpa_check(
 	'wc_get_product_still_returns_an_unprotected_description_to_a_reader',
 	! is_wp_error( $result ) && 'Body 300' === ( $result['description'] ?? null ) && false === ( $result['password_protected'] ?? null )
 );
+
+/*
+ * ==========================================================================
+ * T5 — WooCommerce reads check the object for the grandfathered capability (3.1.1)
+ *
+ * Private report against 3.1.0: a WC Vendors vendor (edit_products, no
+ * read_private_products) read another vendor's private product through
+ * wc-get-product, while the WooCommerce REST API answered 403. edit_products is
+ * kept for compatibility, but it covers the whole type; on its own it must only
+ * reach what WordPress lets the user read, product by product.
+ *
+ * Product 300 is user 3's and published; 302 is user 3's and private; 303 is
+ * user 3's draft; 304 is the current user's (2) own private product.
+ * ==========================================================================
+ */
+
+if ( ! function_exists( 'wc_get_products' ) ) {
+	/**
+	 * Records the query and returns no products: these checks read the query.
+	 *
+	 * @param array $args Query arguments.
+	 * @return array
+	 */
+	function wc_get_products( $args = array() ) {
+		$GLOBALS['ewpa_wc_products_query'] = $args;
+		return array();
+	}
+}
+
+/**
+ * Adds private and draft products of another vendor to the product fixtures.
+ *
+ * @param string[] $caps Capabilities of the current user.
+ * @return void
+ */
+function ewpa_vendor_read_fixtures( array $caps ): void {
+	ewpa_product_fixtures();
+	$GLOBALS['ewpa_posts'][302]        = ewpa_fake_post( 302, 'product', 3, 'private' );
+	$GLOBALS['ewpa_posts'][303]        = ewpa_fake_post( 303, 'product', 3, 'draft' );
+	$GLOBALS['ewpa_posts'][304]        = ewpa_fake_post( 304, 'product', 2, 'private' );
+	$GLOBALS['ewpa_caps']              = $caps;
+	$GLOBALS['ewpa_wc_products_query'] = null;
+}
+
+$ewpa_vendor = array( 'read', 'edit_products' );
+
+ewpa_vendor_read_fixtures( $ewpa_vendor );
+ewpa_check(
+	'wc_get_product_refuses_a_vendor_on_another_vendors_private_product',
+	ewpa_is_error( ewpa_callback_permission( 'ewpa/wc-get-product', array( 'product_id' => 302 ) ), 'forbidden' )
+);
+
+ewpa_vendor_read_fixtures( $ewpa_vendor );
+ewpa_check(
+	'wc_get_product_refuses_a_vendor_on_another_vendors_draft',
+	ewpa_is_error( ewpa_callback_permission( 'ewpa/wc-get-product', array( 'product_id' => 303 ) ), 'forbidden' )
+);
+
+ewpa_vendor_read_fixtures( $ewpa_vendor );
+ewpa_check(
+	'wc_get_product_allows_a_vendor_on_its_own_private_product',
+	true === ewpa_callback_permission( 'ewpa/wc-get-product', array( 'product_id' => 304 ) )
+);
+
+ewpa_vendor_read_fixtures( $ewpa_vendor );
+ewpa_check(
+	'wc_get_product_still_allows_a_vendor_on_a_published_product',
+	true === ewpa_callback_permission( 'ewpa/wc-get-product', array( 'product_id' => 300 ) )
+);
+
+// The read capability still covers every product, drafts included (@petis).
+ewpa_vendor_read_fixtures( array( 'read', 'read_private_products' ) );
+ewpa_check(
+	'wc_get_product_still_allows_a_reader_on_any_product',
+	true === ewpa_callback_permission( 'ewpa/wc-get-product', array( 'product_id' => 302 ) )
+		&& true === ewpa_callback_permission( 'ewpa/wc-get-product', array( 'product_id' => 303 ) )
+);
+
+// Without any WooCommerce capability, a published product is still out of reach.
+ewpa_vendor_read_fixtures( array( 'read' ) );
+ewpa_check(
+	'wc_get_product_still_refuses_a_subscriber_on_a_published_product',
+	true !== ewpa_callback_permission( 'ewpa/wc-get-product', array( 'product_id' => 300 ) )
+);
+
+// The list: a vendor asking for non-public statuses only gets its own products.
+foreach ( array( 'private', 'draft', 'pending', 'any' ) as $ewpa_status ) {
+	ewpa_vendor_read_fixtures( $ewpa_vendor );
+	ewpa_callback( 'ewpa/wc-get-products' )( array( 'status' => $ewpa_status ) );
+	ewpa_check(
+		'wc_get_products_limits_a_vendor_to_its_own_products_for_status_' . $ewpa_status,
+		2 === ( $GLOBALS['ewpa_wc_products_query']['author'] ?? null ),
+		wp_json_encode( $GLOBALS['ewpa_wc_products_query'] )
+	);
+}
+
+ewpa_vendor_read_fixtures( $ewpa_vendor );
+ewpa_callback( 'ewpa/wc-get-products' )( array() );
+ewpa_check(
+	'wc_get_products_still_lists_every_published_product_for_a_vendor',
+	is_array( $GLOBALS['ewpa_wc_products_query'] )
+		&& 'publish' === $GLOBALS['ewpa_wc_products_query']['status']
+		&& ! isset( $GLOBALS['ewpa_wc_products_query']['author'] )
+);
+
+ewpa_vendor_read_fixtures( array( 'read', 'read_private_products' ) );
+ewpa_callback( 'ewpa/wc-get-products' )( array( 'status' => 'private' ) );
+ewpa_check(
+	'wc_get_products_still_lists_every_private_product_for_a_reader',
+	is_array( $GLOBALS['ewpa_wc_products_query'] ) && ! isset( $GLOBALS['ewpa_wc_products_query']['author'] )
+);
+
+// Orders: edit_shop_orders alone is a vendor-style capability; reading orders
+// that belong to customers takes edit_others_shop_orders, as in the REST API.
+foreach ( array( 'ewpa/wc-get-orders', 'ewpa/wc-get-order' ) as $ewpa_wc_ability ) {
+	ewpa_reset();
+	$GLOBALS['ewpa_caps'] = array( 'read', 'edit_shop_orders' );
+	ewpa_check(
+		str_replace( array( 'ewpa/', '-' ), array( '', '_' ), $ewpa_wc_ability ) . '_refuses_edit_shop_orders_alone',
+		true !== ewpa_callback_permission( $ewpa_wc_ability, array( 'order_id' => 1 ) )
+	);
+}
 
 echo PHP_EOL;
 if ( $ewpa_failures > 0 ) {
