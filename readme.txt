@@ -5,7 +5,7 @@ Tags: mcp, ai, rest-api, content-management, woocommerce
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.0
-Stable tag: 3.1.0
+Stable tag: 3.1.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -264,6 +264,12 @@ Yes — strict OAuth clients require a direct `200` on `/.well-known/oauth-autho
 
 == Changelog ==
 
+= 3.1.1 =
+Security release. A user let in through the editing capability that the WooCommerce read abilities still accept, such as a marketplace vendor, could read other vendors' private products and drafts. Update as soon as possible.
+
+* Security: `ewpa/wc-get-product` and `ewpa/wc-get-products` gave a role holding `edit_products` without `read_private_products` (for example the vendor role of WC Vendors and similar marketplace plugins) the private products, drafts and pending products of other vendors, which the WooCommerce REST API refuses. Such a role now reads only what WordPress lets it read product by product: published products and its own. Listing a status other than `publish` returns only its own products. Roles with `read_private_products`, such as Shop Manager and Administrator, keep reading every product. Reported by @x3roxismygood.
+* Security: `ewpa/wc-get-order` and `ewpa/wc-get-orders` accept the older `edit_shop_orders` only together with `edit_others_shop_orders`, because orders belong to customers. Roles with `read_private_shop_orders`, such as Shop Manager and Administrator, are not affected.
+
 = 3.1.0 =
 Generic abilities now leave the data of a dedicated ability to that ability, and WooCommerce product data goes through WooCommerce.
 
@@ -406,6 +412,9 @@ Security release. Text that visitors and customers write, such as comments and o
 * See [changelog.txt](https://plugins.trac.wordpress.org/browser/enable-abilities-for-mcp/trunk/changelog.txt) for the full history of older versions.
 
 == Upgrade Notice ==
+
+= 3.1.1 =
+Security release. Marketplace vendors could read other vendors' private products and drafts through the WooCommerce read abilities. Update as soon as possible.
 
 = 3.1.0 =
 Generic abilities now refuse WooCommerce product data and the data of dedicated abilities that are turned off. If an automation sets product prices with update-cpt-item or update-post-meta, switch it to wc-update-product.
