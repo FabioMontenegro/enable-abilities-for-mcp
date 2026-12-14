@@ -264,6 +264,9 @@ Yes — strict OAuth clients require a direct `200` on `/.well-known/oauth-autho
 
 == Changelog ==
 
+= 3.1.2 =
+* Fix: changes to Allowed callback URLs now apply immediately to connectors that identify with a metadata URL (CIMD).
+
 = 3.1.1 =
 Security release. A user let in through the editing capability that the WooCommerce read abilities still accept, such as a marketplace vendor, could read other vendors' private products and drafts. Update as soon as possible.
 

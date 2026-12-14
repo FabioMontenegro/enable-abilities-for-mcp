@@ -242,6 +242,253 @@ ewpa_check( 'loopback on a different port matches', true, ewpa_oauth_redirect_ur
 ewpa_check( 'loopback on a different path does not match', false, ewpa_oauth_redirect_uri_matches( 'http://127.0.0.1:61000/other', $registered ) );
 ewpa_check( 'IPv6 loopback on a different port matches', true, ewpa_oauth_redirect_uri_matches( 'http://[::1]:61000/callback', array( 'http://[::1]/callback' ) ) );
 
+/*
+ * CIMD resolution. Transients live in their own in-memory store, the way a
+ * persistent object cache (Redis) keeps them out of wp_options, so the
+ * invalidation checks below cannot pass by deleting option rows.
+ */
+if ( ! defined( 'HOUR_IN_SECONDS' ) ) {
+	define( 'HOUR_IN_SECONDS', 3600 );
+}
+
+$GLOBALS['ewpa_test_transients'] = array();
+$GLOBALS['ewpa_test_fetches']    = 0;
+$GLOBALS['ewpa_test_http']       = array();
+
+/**
+ * Minimal WP_Error stand-in.
+ */
+class WP_Error {
+	/**
+	 * Error code.
+	 *
+	 * @var string
+	 */
+	private $code;
+
+	/**
+	 * Error message.
+	 *
+	 * @var string
+	 */
+	private $message;
+
+	/**
+	 * Builds the error.
+	 *
+	 * @param string $code    Error code.
+	 * @param string $message Error message.
+	 */
+	public function __construct( $code = '', $message = '' ) {
+		$this->code    = $code;
+		$this->message = $message;
+	}
+
+	/**
+	 * Returns the error code.
+	 *
+	 * @return string
+	 */
+	public function get_error_code() {
+		return $this->code;
+	}
+
+	/**
+	 * Returns the error message.
+	 *
+	 * @return string
+	 */
+	public function get_error_message() {
+		return $this->message;
+	}
+}
+
+// phpcs:disable -- Minimal stand-ins for WordPress functions the CIMD resolver calls.
+function is_wp_error( $thing ) {
+	return $thing instanceof WP_Error;
+}
+
+function __( $text, $domain = 'default' ) {
+	return $text;
+}
+
+function sanitize_text_field( $str ) {
+	return trim( strip_tags( (string) $str ) );
+}
+
+function esc_url_raw( $url ) {
+	return (string) $url;
+}
+
+function update_option( $name, $value, $autoload = null ) {
+	$GLOBALS['ewpa_test_options'][ $name ] = $value;
+	return true;
+}
+
+function get_transient( $key ) {
+	return $GLOBALS['ewpa_test_transients'][ $key ] ?? false;
+}
+
+function set_transient( $key, $value, $expiration = 0 ) {
+	$GLOBALS['ewpa_test_transients'][ $key ] = $value;
+	return true;
+}
+
+function wp_safe_remote_get( $url, $args = array() ) {
+	++$GLOBALS['ewpa_test_fetches'];
+	return $GLOBALS['ewpa_test_http'];
+}
+
+function wp_remote_retrieve_response_code( $response ) {
+	return $response['response']['code'] ?? '';
+}
+
+function wp_remote_retrieve_body( $response ) {
+	return $response['body'] ?? '';
+}
+// phpcs:enable
+
+/**
+ * Serves a metadata document for the next fetch.
+ *
+ * @param array<string, mixed> $doc  The document.
+ * @param int                  $code HTTP status.
+ */
+function ewpa_serve_cimd( array $doc, int $code = 200 ): void {
+	$GLOBALS['ewpa_test_http'] = array(
+		'response' => array( 'code' => $code ),
+		'body'     => json_encode( $doc ), // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- No WordPress in this harness.
+	);
+}
+
+/**
+ * Starts a CIMD case with an empty cache and no fetches.
+ */
+function ewpa_reset_cimd(): void {
+	$GLOBALS['ewpa_test_transients'] = array();
+	$GLOBALS['ewpa_test_fetches']    = 0;
+}
+
+/**
+ * Error code of a resolver result, or a marker for a non-error.
+ *
+ * @param mixed $result Resolver result.
+ * @return string
+ */
+function ewpa_cimd_code( $result ): string {
+	if ( is_wp_error( $result ) ) {
+		return $result->get_error_code();
+	}
+
+	return is_array( $result ) ? 'record' : 'null';
+}
+
+$cimd_id  = 'https://chatgpt.com/oauth/conn_abc/client.json';
+$cb_main  = 'https://chatgpt.com/connector_platform_oauth_redirect';
+$cb_extra = 'https://chatgpt.com/aip/g-123/oauth/callback';
+$cb_other = 'https://chatgpt.com/other/callback';
+$cimd_doc = array(
+	'client_id'     => $cimd_id,
+	'client_name'   => 'ChatGPT',
+	'client_uri'    => 'https://chatgpt.com',
+	'redirect_uris' => array( $cb_main, $cb_extra ),
+	'grant_types'   => array( 'authorization_code', 'refresh_token' ),
+);
+
+echo '--- CIMD: existing happy path ---' . PHP_EOL;
+ewpa_reset_cimd();
+ewpa_set_allowlist( $cb_main . "\n" . $cb_extra );
+ewpa_serve_cimd( $cimd_doc );
+$record = ewpa_oauth_resolve_cimd( $cimd_id );
+ewpa_check( 'resolves an allowed document to a record', true, is_array( $record ) );
+ewpa_check_same(
+	'record keeps the expected shape',
+	array(
+		'client_id'                  => $cimd_id,
+		'client_name'                => 'ChatGPT',
+		'client_uri'                 => 'https://chatgpt.com',
+		'redirect_uris'              => array( $cb_main, $cb_extra ),
+		'grant_types'                => array( 'authorization_code', 'refresh_token' ),
+		'token_endpoint_auth_method' => 'none',
+		'client_secret_hash'         => '',
+		'source'                     => 'cimd',
+		'publisher'                  => 'chatgpt.com',
+	),
+	array_diff_key( is_array( $record ) ? $record : array(), array( 'created' => true ) )
+);
+ewpa_check( 'record carries a created time', true, is_array( $record ) && is_int( $record['created'] ?? null ) );
+$again = ewpa_oauth_resolve_cimd( $cimd_id );
+ewpa_check( 'a second resolve within the hour is served from cache', true, 1 === $GLOBALS['ewpa_test_fetches'] );
+ewpa_check( 'the cached resolve returns the same redirect_uris', true, is_array( $again ) && array( $cb_main, $cb_extra ) === $again['redirect_uris'] );
+
+ewpa_reset_cimd();
+ewpa_serve_cimd( array_merge( $cimd_doc, array( 'client_name' => '' ) ) );
+$record = ewpa_oauth_resolve_cimd( $cimd_id );
+ewpa_check( 'an empty client_name falls back to the publisher host', true, is_array( $record ) && 'chatgpt.com' === $record['client_name'] );
+
+ewpa_reset_cimd();
+ewpa_serve_cimd( array_merge( $cimd_doc, array( 'client_id' => 'https://chatgpt.com/oauth/other/client.json' ) ) );
+ewpa_check( 'a document claiming another client_id is invalid', true, 'cimd_invalid' === ewpa_cimd_code( ewpa_oauth_resolve_cimd( $cimd_id ) ) );
+
+ewpa_reset_cimd();
+ewpa_serve_cimd( array_merge( $cimd_doc, array( 'grant_types' => array( 'client_credentials' ) ) ) );
+ewpa_check( 'a document without authorization_code is invalid', true, 'cimd_invalid' === ewpa_cimd_code( ewpa_oauth_resolve_cimd( $cimd_id ) ) );
+
+ewpa_reset_cimd();
+ewpa_serve_cimd( $cimd_doc, 500 );
+ewpa_check( 'an HTTP error reports cimd_fetch_failed', true, 'cimd_fetch_failed' === ewpa_cimd_code( ewpa_oauth_resolve_cimd( $cimd_id ) ) );
+ewpa_serve_cimd( $cimd_doc );
+ewpa_check( 'a fetch failure is not cached', true, 'record' === ewpa_cimd_code( ewpa_oauth_resolve_cimd( $cimd_id ) ) && 2 === $GLOBALS['ewpa_test_fetches'] );
+
+ewpa_reset_cimd();
+ewpa_set_allowlist( 'https://evil.example.com/callback' );
+ewpa_check( 'a publisher host absent from the allowlist is not resolved', true, 'null' === ewpa_cimd_code( ewpa_oauth_resolve_cimd( $cimd_id ) ) );
+ewpa_check( 'an untrusted host is never fetched', true, 0 === $GLOBALS['ewpa_test_fetches'] );
+
+echo '--- CIMD: allowlist changes apply to cached documents ---' . PHP_EOL;
+ewpa_reset_cimd();
+ewpa_set_allowlist( $cb_other );
+ewpa_serve_cimd( $cimd_doc );
+$result = ewpa_oauth_resolve_cimd( $cimd_id );
+ewpa_check( 'a document with no allowed callback is refused', true, 'cimd_redirect_not_allowed' === ewpa_cimd_code( $result ) );
+ewpa_check( 'the refusal names the callbacks the connector wants', true, is_wp_error( $result ) && false !== strpos( $result->get_error_message(), $cb_main . ', ' . $cb_extra ) );
+ewpa_set_allowlist( $cb_other . "\n" . $cb_main );
+$result = ewpa_oauth_resolve_cimd( $cimd_id );
+ewpa_check( 'adding the callback lets the same client resolve within the hour', true, is_array( $result ) && array( $cb_main ) === $result['redirect_uris'] );
+ewpa_check( 'the retry reuses the cached document instead of refetching', true, 1 === $GLOBALS['ewpa_test_fetches'] );
+
+ewpa_reset_cimd();
+ewpa_set_allowlist( $cb_main );
+ewpa_serve_cimd( $cimd_doc );
+ewpa_oauth_resolve_cimd( $cimd_id );
+ewpa_set_allowlist( $cb_main . "\n" . $cb_extra );
+$result = ewpa_oauth_resolve_cimd( $cimd_id );
+ewpa_check( 'a callback added later joins the cached client', true, is_array( $result ) && array( $cb_main, $cb_extra ) === $result['redirect_uris'] );
+
+ewpa_reset_cimd();
+ewpa_set_allowlist( $cb_main . "\n" . $cb_other );
+ewpa_serve_cimd( $cimd_doc );
+ewpa_check( 'the client resolves while its callback is allowed', true, 'record' === ewpa_cimd_code( ewpa_oauth_resolve_cimd( $cimd_id ) ) );
+ewpa_set_allowlist( $cb_other );
+ewpa_check( 'removing the callback refuses the cached client', true, 'cimd_redirect_not_allowed' === ewpa_cimd_code( ewpa_oauth_resolve_cimd( $cimd_id ) ) );
+ewpa_set_allowlist( 'https://evil.example.com/callback' );
+ewpa_check( 'removing the publisher host stops a cached client', true, 'null' === ewpa_cimd_code( ewpa_oauth_resolve_cimd( $cimd_id ) ) );
+ewpa_check( 'no refetch happened along the way', true, 1 === $GLOBALS['ewpa_test_fetches'] );
+
+echo '--- CIMD: saving the allowlist invalidates the cache ---' . PHP_EOL;
+ewpa_reset_cimd();
+ewpa_set_allowlist( $cb_main );
+ewpa_serve_cimd( $cimd_doc );
+ewpa_oauth_resolve_cimd( $cimd_id );
+ewpa_oauth_save_callback_allowlist( $cb_main . "\n" . $cb_extra );
+ewpa_oauth_resolve_cimd( $cimd_id );
+ewpa_check( 'saving the allowlist makes the next resolve refetch', true, 2 === $GLOBALS['ewpa_test_fetches'] );
+ewpa_oauth_resolve_cimd( $cimd_id );
+ewpa_check( 'the refetched document is cached again', true, 2 === $GLOBALS['ewpa_test_fetches'] );
+ewpa_oauth_save_callback_allowlist( $cb_main . "\n" . $cb_extra );
+ewpa_oauth_resolve_cimd( $cimd_id );
+ewpa_check( 'saving an unchanged allowlist still invalidates', true, 3 === $GLOBALS['ewpa_test_fetches'] );
+
 echo PHP_EOL;
 
 if ( $ewpa_failures > 0 ) {

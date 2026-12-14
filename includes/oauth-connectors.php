@@ -32,6 +32,12 @@ define( 'EWPA_CONNECTORS_OPTION', 'ewpa_oauth_connectors_enabled' );
 // Newline-separated allowlist of callback (redirect_uri) patterns.
 define( 'EWPA_CALLBACKS_OPTION', 'ewpa_oauth_callback_allowlist' );
 
+// Part of every CIMD cache key, bumped when the allowlist is saved. Changing
+// the key drops cached documents even under a persistent object cache, where
+// transients never reach wp_options. Options are per site, so on multisite a
+// save invalidates only the current site's cache.
+define( 'EWPA_CIMD_CACHE_VERSION_OPTION', 'ewpa_oauth_cimd_cache_version' );
+
 // Registered client records, keyed by client_id.
 define( 'EWPA_CLIENTS_OPTION', 'ewpa_oauth_clients' );
 
@@ -303,6 +309,9 @@ function ewpa_oauth_save_callback_allowlist( string $raw ): array {
 
 	update_option( EWPA_CALLBACKS_OPTION, implode( "\n", $patterns ), false );
 
+	// Every save, changed or not, so an admin can always force a refetch.
+	update_option( EWPA_CIMD_CACHE_VERSION_OPTION, (int) get_option( EWPA_CIMD_CACHE_VERSION_OPTION, 0 ) + 1, false );
+
 	return $patterns;
 }
 
@@ -545,11 +554,14 @@ function ewpa_oauth_resolve_cimd( string $client_id ) {
 		return null;
 	}
 
-	$cache_key = 'ewpa_cimd_' . md5( $client_id );
+	// The cache holds the validated document, never the allowlist decision:
+	// ewpa_oauth_cimd_record() filters its redirect_uris on every call, so an
+	// allowlist change applies at once. Errors are never cached.
+	$cache_key = 'ewpa_cimd_' . md5( (int) get_option( EWPA_CIMD_CACHE_VERSION_OPTION, 0 ) . '|' . $client_id );
 	$cached    = get_transient( $cache_key );
 
-	if ( is_array( $cached ) ) {
-		return $cached;
+	if ( is_array( $cached ) && isset( $cached['redirect_uris'], $cached['fetched'] ) && is_array( $cached['redirect_uris'] ) ) {
+		return ewpa_oauth_cimd_record( $cached );
 	}
 
 	$response = wp_safe_remote_get(
@@ -618,6 +630,51 @@ function ewpa_oauth_resolve_cimd( string $client_id ) {
 		return new WP_Error( 'cimd_invalid', __( 'The connector does not offer the authorization_code grant.', 'enable-abilities-for-mcp' ) );
 	}
 
+	$client_name = sanitize_text_field( ewpa_oauth_str( $doc['client_name'] ?? null ) );
+
+	$document = array(
+		'client_id'     => $client_id,
+		'client_name'   => '' !== $client_name ? $client_name : $host,
+		'client_uri'    => esc_url_raw( ewpa_oauth_str( $doc['client_uri'] ?? null ) ),
+		'redirect_uris' => $redirects,
+		'grant_types'   => $grants,
+		'publisher'     => $host,
+		'fetched'       => time(),
+	);
+
+	set_transient( $cache_key, $document, HOUR_IN_SECONDS );
+
+	$record = ewpa_oauth_cimd_record( $document );
+
+	if ( is_wp_error( $record ) ) {
+		return $record;
+	}
+
+	ewpa_oauth_log(
+		'CIMD',
+		'client resolved',
+		array(
+			'client_id' => $client_id,
+			'publisher' => $host,
+		)
+	);
+
+	return $record;
+}
+
+/**
+ * Builds a client record from a fetched, validated metadata document.
+ *
+ * Runs on every resolve, cached or not, so the callback allowlist is always
+ * the one in force now.
+ *
+ * @param array<string, mixed> $document Validated document data, as cached.
+ * @return array<string, mixed>|WP_Error Client record, or WP_Error when no
+ *         redirect_uri is allowed.
+ */
+function ewpa_oauth_cimd_record( array $document ) {
+	$redirects = ewpa_oauth_str_list( $document['redirect_uris'] ?? null );
+
 	// The callback allowlist still governs, exactly as it does for a client
 	// that registers itself. A publisher does not get to nominate its own
 	// redirect targets just because its host is trusted.
@@ -634,12 +691,10 @@ function ewpa_oauth_resolve_cimd( string $client_id ) {
 		);
 	}
 
-	$client_name = sanitize_text_field( ewpa_oauth_str( $doc['client_name'] ?? null ) );
-
-	$record = array(
-		'client_id'                  => $client_id,
-		'client_name'                => '' !== $client_name ? $client_name : $host,
-		'client_uri'                 => esc_url_raw( ewpa_oauth_str( $doc['client_uri'] ?? null ) ),
+	return array(
+		'client_id'                  => (string) $document['client_id'],
+		'client_name'                => (string) $document['client_name'],
+		'client_uri'                 => (string) $document['client_uri'],
 		'redirect_uris'              => $allowed,
 		'grant_types'                => array( 'authorization_code', 'refresh_token' ),
 		// Treated as public regardless of what the document asks for: this
@@ -647,22 +702,9 @@ function ewpa_oauth_resolve_cimd( string $client_id ) {
 		'token_endpoint_auth_method' => 'none',
 		'client_secret_hash'         => '',
 		'source'                     => 'cimd',
-		'publisher'                  => $host,
-		'created'                    => time(),
+		'publisher'                  => (string) $document['publisher'],
+		'created'                    => (int) $document['fetched'],
 	);
-
-	set_transient( $cache_key, $record, HOUR_IN_SECONDS );
-
-	ewpa_oauth_log(
-		'CIMD',
-		'client resolved',
-		array(
-			'client_id' => $client_id,
-			'publisher' => $host,
-		)
-	);
-
-	return $record;
 }
 
 /*
