@@ -38,6 +38,11 @@ define( 'EWPA_CALLBACKS_OPTION', 'ewpa_oauth_callback_allowlist' );
 // save invalidates only the current site's cache.
 define( 'EWPA_CIMD_CACHE_VERSION_OPTION', 'ewpa_oauth_cimd_cache_version' );
 
+// Recent callback URLs the allowlist refused, shown on the admin screen.
+define( 'EWPA_REFUSED_CALLBACKS_OPTION', 'ewpa_oauth_refused_callbacks' );
+define( 'EWPA_REFUSED_CALLBACKS_MAX', 10 );
+define( 'EWPA_REFUSED_CALLBACKS_MAX_LENGTH', 500 );
+
 // Registered client records, keyed by client_id.
 define( 'EWPA_CLIENTS_OPTION', 'ewpa_oauth_clients' );
 
@@ -312,7 +317,149 @@ function ewpa_oauth_save_callback_allowlist( string $raw ): array {
 	// Every save, changed or not, so an admin can always force a refetch.
 	update_option( EWPA_CIMD_CACHE_VERSION_OPTION, (int) get_option( EWPA_CIMD_CACHE_VERSION_OPTION, 0 ) + 1, false );
 
+	// Callbacks the new list allows are no longer worth showing as refused.
+	$refused = get_option( EWPA_REFUSED_CALLBACKS_OPTION, array() );
+
+	if ( is_array( $refused ) && ! empty( $refused ) ) {
+		update_option( EWPA_REFUSED_CALLBACKS_OPTION, ewpa_oauth_get_refused_callbacks(), false );
+	}
+
 	return $patterns;
+}
+
+/*
+ * ==========================================================================
+ * REFUSED CALLBACKS
+ * ==========================================================================
+ */
+
+/**
+ * Remembers a callback URL that a connector asked for and the allowlist refused.
+ *
+ * The admin screen lists these so the exact URL can be added instead of
+ * guessed. Anyone can trigger an entry (registration is unauthenticated), so
+ * the list is short, holds only URLs shaped like a valid callback, and is
+ * never applied without an administrator adding and saving the URL.
+ *
+ * @param string $uri         The refused redirect_uri.
+ * @param string $client_name The connector's self-declared name, if any.
+ * @param string $source      Where it was refused: register, cimd or authorize.
+ * @return void
+ */
+function ewpa_oauth_record_refused_callback( string $uri, string $client_name, string $source ): void {
+	$uri = trim( $uri );
+
+	if ( '' === $uri || strlen( $uri ) > EWPA_REFUSED_CALLBACKS_MAX_LENGTH ) {
+		return;
+	}
+
+	// Adding the URL must add exactly that URL: a * would become a wildcard,
+	// and whitespace or a line break would smuggle in extra allowlist lines.
+	// Printable ASCII only, so no invisible or look-alike character can make
+	// the URL shown to the admin differ from the one that gets added.
+	if ( preg_match( '/[^\x21-\x7e]|\*/', $uri ) ) {
+		return;
+	}
+
+	$parts = wp_parse_url( $uri );
+
+	if ( ! is_array( $parts ) || empty( $parts['host'] ) || isset( $parts['fragment'] ) || isset( $parts['user'] ) || isset( $parts['pass'] ) ) {
+		return;
+	}
+
+	$scheme = strtolower( (string) ( $parts['scheme'] ?? '' ) );
+
+	if ( 'https' !== $scheme && ! ( 'http' === $scheme && ewpa_oauth_is_loopback_host( (string) $parts['host'] ) ) ) {
+		return;
+	}
+
+	$now     = time();
+	$entries = get_option( EWPA_REFUSED_CALLBACKS_OPTION, array() );
+	$entries = is_array( $entries ) ? $entries : array();
+
+	foreach ( $entries as $entry ) {
+		// The same refusal repeated within a minute changes nothing worth a write.
+		if ( is_array( $entry ) && ( $entry['uri'] ?? '' ) === $uri && $now - (int) ( $entry['time'] ?? 0 ) < MINUTE_IN_SECONDS ) {
+			return;
+		}
+	}
+
+	$entries = array_values(
+		array_filter(
+			$entries,
+			static function ( $entry ) use ( $uri ) {
+				return is_array( $entry ) && isset( $entry['uri'] ) && $entry['uri'] !== $uri;
+			}
+		)
+	);
+
+	array_unshift(
+		$entries,
+		array(
+			'uri'         => $uri,
+			'client_name' => mb_substr( sanitize_text_field( $client_name ), 0, 100 ),
+			'source'      => in_array( $source, array( 'register', 'cimd', 'authorize' ), true ) ? $source : 'register',
+			'time'        => $now,
+		)
+	);
+
+	update_option( EWPA_REFUSED_CALLBACKS_OPTION, array_slice( $entries, 0, EWPA_REFUSED_CALLBACKS_MAX ), false );
+}
+
+/**
+ * Remembers a redirect_uri refused at the authorization step.
+ *
+ * Only a URL the allowlist refuses is worth listing: one that is allowed but
+ * not registered to this client would not help if added. Only an
+ * administrator's own attempt is recorded, since that is who can act on it
+ * and any other signed-in user could otherwise fill the list.
+ *
+ * @param string               $redirect_uri The refused redirect_uri.
+ * @param array<string, mixed> $client       The client record.
+ * @return void
+ */
+function ewpa_oauth_record_authorize_refusal( string $redirect_uri, array $client ): void {
+	if ( ! current_user_can( 'manage_options' ) || ewpa_oauth_callback_is_allowed( $redirect_uri ) ) {
+		return;
+	}
+
+	ewpa_oauth_record_refused_callback( $redirect_uri, ewpa_oauth_str( $client['client_name'] ?? null ), 'authorize' );
+}
+
+/**
+ * Returns the refused callbacks the current allowlist still refuses, newest first.
+ *
+ * @return array<int, array{uri: string, client_name: string, source: string, time: int}>
+ */
+function ewpa_oauth_get_refused_callbacks(): array {
+	$entries = get_option( EWPA_REFUSED_CALLBACKS_OPTION, array() );
+	$list    = array();
+
+	foreach ( is_array( $entries ) ? $entries : array() as $entry ) {
+		if ( ! is_array( $entry ) || ! isset( $entry['uri'] ) || ! is_string( $entry['uri'] ) ) {
+			continue;
+		}
+
+		if ( ewpa_oauth_callback_is_allowed( $entry['uri'] ) ) {
+			continue;
+		}
+
+		$list[] = array(
+			'uri'         => $entry['uri'],
+			'client_name' => (string) ( $entry['client_name'] ?? '' ),
+			'source'      => (string) ( $entry['source'] ?? '' ),
+			'time'        => (int) ( $entry['time'] ?? 0 ),
+		);
+	}
+
+	usort(
+		$list,
+		static function ( $a, $b ) {
+			return $b['time'] <=> $a['time'];
+		}
+	);
+
+	return array_slice( $list, 0, EWPA_REFUSED_CALLBACKS_MAX );
 }
 
 /*
@@ -681,6 +828,10 @@ function ewpa_oauth_cimd_record( array $document ) {
 	$allowed = array_values( array_filter( $redirects, 'ewpa_oauth_callback_is_allowed' ) );
 
 	if ( empty( $allowed ) ) {
+		foreach ( array_slice( $redirects, 0, 3 ) as $refused ) {
+			ewpa_oauth_record_refused_callback( $refused, (string) ( $document['client_name'] ?? '' ), 'cimd' );
+		}
+
 		return new WP_Error(
 			'cimd_redirect_not_allowed',
 			sprintf(
@@ -793,6 +944,10 @@ function ewpa_oauth_create_client( array $meta, string $source ) {
 		}
 
 		if ( ! ewpa_oauth_callback_is_allowed( $uri ) ) {
+			if ( 'dcr' === $source ) {
+				ewpa_oauth_record_refused_callback( $uri, ewpa_oauth_str( $meta['client_name'] ?? null ), 'register' );
+			}
+
 			return new WP_Error(
 				'invalid_redirect_uri',
 				sprintf(
@@ -1220,6 +1375,8 @@ function ewpa_oauth_maybe_handle_authorize(): void {
 	$registered = isset( $client['redirect_uris'] ) && is_array( $client['redirect_uris'] ) ? $client['redirect_uris'] : array();
 
 	if ( ! ewpa_oauth_redirect_uri_matches( $redirect_uri, $registered ) || ! ewpa_oauth_callback_is_allowed( $redirect_uri ) ) {
+		ewpa_oauth_record_authorize_refusal( $redirect_uri, $client );
+
 		ewpa_oauth_log(
 			'AUTHORIZE',
 			'rejected: redirect_uri not registered or no longer allowed',

@@ -29,6 +29,7 @@ function ewpa_uninstall_site(): void {
 	delete_option( 'ewpa_oauth_connectors_enabled' );
 	delete_option( 'ewpa_oauth_callback_allowlist' );
 	delete_option( 'ewpa_oauth_cimd_cache_version' );
+	delete_option( 'ewpa_oauth_refused_callbacks' );
 	delete_option( 'ewpa_oauth_clients' );
 	delete_option( 'ewpa_oauth_connectors_rewrite_version' );
 

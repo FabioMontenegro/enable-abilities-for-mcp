@@ -251,6 +251,10 @@ if ( ! defined( 'HOUR_IN_SECONDS' ) ) {
 	define( 'HOUR_IN_SECONDS', 3600 );
 }
 
+if ( ! defined( 'MINUTE_IN_SECONDS' ) ) {
+	define( 'MINUTE_IN_SECONDS', 60 );
+}
+
 $GLOBALS['ewpa_test_transients'] = array();
 $GLOBALS['ewpa_test_fetches']    = 0;
 $GLOBALS['ewpa_test_http']       = array();
@@ -345,6 +349,10 @@ function wp_remote_retrieve_response_code( $response ) {
 
 function wp_remote_retrieve_body( $response ) {
 	return $response['body'] ?? '';
+}
+
+function current_user_can( $cap ) {
+	return in_array( $cap, $GLOBALS['ewpa_test_caps'] ?? array(), true );
 }
 // phpcs:enable
 
@@ -488,6 +496,149 @@ ewpa_check( 'the refetched document is cached again', true, 2 === $GLOBALS['ewpa
 ewpa_oauth_save_callback_allowlist( $cb_main . "\n" . $cb_extra );
 ewpa_oauth_resolve_cimd( $cimd_id );
 ewpa_check( 'saving an unchanged allowlist still invalidates', true, 3 === $GLOBALS['ewpa_test_fetches'] );
+
+/*
+ * Refused callbacks, listed on the admin screen so the exact URL can be added.
+ */
+/**
+ * Empties the refused-callback list.
+ */
+function ewpa_reset_refused(): void {
+	unset( $GLOBALS['ewpa_test_options'][ EWPA_REFUSED_CALLBACKS_OPTION ] );
+}
+
+/**
+ * URIs in the stored refused-callback list, in stored order.
+ *
+ * @return string[]
+ */
+function ewpa_refused_uris(): array {
+	return array_column( (array) ( $GLOBALS['ewpa_test_options'][ EWPA_REFUSED_CALLBACKS_OPTION ] ?? array() ), 'uri' );
+}
+
+echo '--- refused callbacks: what gets recorded ---' . PHP_EOL;
+ewpa_set_allowlist( $cb_main );
+ewpa_reset_refused();
+ewpa_oauth_record_refused_callback( 'https://grok.com/connectors/oauth/callback', 'Grok', 'register' );
+ewpa_check_same( 'a refused https callback is recorded', array( 'https://grok.com/connectors/oauth/callback' ), ewpa_refused_uris() );
+$entry = $GLOBALS['ewpa_test_options'][ EWPA_REFUSED_CALLBACKS_OPTION ][0];
+ewpa_check( 'the entry keeps the connector name and source', true, 'Grok' === $entry['client_name'] && 'register' === $entry['source'] && is_int( $entry['time'] ) );
+
+ewpa_reset_refused();
+foreach (
+	array(
+		'a wildcard'          => 'https://grok.com/*',
+		'a space'             => 'https://grok.com/a b',
+		'a line break'        => "https://grok.com/a\nhttps://evil.example.com/cb",
+		'plain http'          => 'http://grok.com/callback',
+		'a fragment'          => 'https://grok.com/callback#x',
+		'userinfo'            => 'https://user:pass@grok.com/callback',
+		'no host'             => 'https:///callback',
+		'more than 500 bytes' => 'https://grok.com/' . str_repeat( 'a', 500 ),
+	) as $label => $uri
+) {
+	ewpa_oauth_record_refused_callback( $uri, 'X', 'register' );
+	ewpa_check( 'a callback with ' . $label . ' is not recorded', true, array() === ewpa_refused_uris() );
+}
+foreach (
+	array(
+		'a right-to-left override'  => "https://grok.com/\u{202E}kcabllac",
+		'a zero-width space'        => "https://grok\u{200B}.com/callback",
+		'a Unicode line separator'  => "https://grok.com/a\u{2028}b",
+		'an invalid UTF-8 byte'     => "https://grok.com/\xff",
+		'an internationalized host' => 'https://gröк.com/callback',
+	) as $label => $uri
+) {
+	ewpa_oauth_record_refused_callback( $uri, 'X', 'register' );
+	ewpa_check( 'a callback with ' . $label . ' is not recorded', true, array() === ewpa_refused_uris() );
+}
+ewpa_oauth_record_refused_callback( 'http://127.0.0.1:5000/callback', 'CLI', 'register' );
+ewpa_check_same( 'a plain-http loopback callback is recorded', array( 'http://127.0.0.1:5000/callback' ), ewpa_refused_uris() );
+
+ewpa_reset_refused();
+ewpa_oauth_record_refused_callback( 'https://grok.com/a', '<b>Grok</b>', 'bogus' );
+$entry = $GLOBALS['ewpa_test_options'][ EWPA_REFUSED_CALLBACKS_OPTION ][0];
+ewpa_check( 'the connector name is stripped of markup', true, 'Grok' === $entry['client_name'] );
+ewpa_check( 'an unknown source falls back to register', true, 'register' === $entry['source'] );
+
+ewpa_reset_refused();
+ewpa_oauth_record_refused_callback( 'https://grok.com/a', str_repeat( 'ñ', 150 ), 'register' );
+$entry = $GLOBALS['ewpa_test_options'][ EWPA_REFUSED_CALLBACKS_OPTION ][0];
+ewpa_check( 'a long multibyte name is cut to 100 whole characters', true, str_repeat( 'ñ', 100 ) === $entry['client_name'] );
+
+echo '--- refused callbacks: list size and order ---' . PHP_EOL;
+ewpa_reset_refused();
+ewpa_oauth_record_refused_callback( 'https://grok.com/a', 'Grok', 'register' );
+ewpa_oauth_record_refused_callback( 'https://grok.com/b', 'Grok', 'register' );
+ewpa_oauth_record_refused_callback( 'https://grok.com/a', 'Grok', 'register' );
+ewpa_check_same( 'a repeat within a minute is not written again', array( 'https://grok.com/b', 'https://grok.com/a' ), ewpa_refused_uris() );
+$GLOBALS['ewpa_test_options'][ EWPA_REFUSED_CALLBACKS_OPTION ][1]['time'] = time() - 120;
+ewpa_oauth_record_refused_callback( 'https://grok.com/a', 'Grok', 'register' );
+ewpa_check_same( 'a later repeat moves to the top without a duplicate', array( 'https://grok.com/a', 'https://grok.com/b' ), ewpa_refused_uris() );
+
+ewpa_reset_refused();
+for ( $i = 1; $i <= 12; $i++ ) {
+	ewpa_oauth_record_refused_callback( 'https://grok.com/cb' . $i, 'Grok', 'register' );
+}
+ewpa_check( 'the list keeps only the 10 newest', true, 10 === count( ewpa_refused_uris() ) && 'https://grok.com/cb12' === ewpa_refused_uris()[0] && ! in_array( 'https://grok.com/cb2', ewpa_refused_uris(), true ) );
+
+echo '--- refused callbacks: reading and pruning ---' . PHP_EOL;
+ewpa_reset_refused();
+ewpa_set_allowlist( $cb_main );
+ewpa_oauth_record_refused_callback( 'https://grok.com/a', 'Grok', 'register' );
+ewpa_oauth_record_refused_callback( 'https://www.cursor.com/bot/mcp/oauth/callback', 'Cursor', 'register' );
+$GLOBALS['ewpa_test_options'][ EWPA_REFUSED_CALLBACKS_OPTION ][1]['time'] = time() - 300;
+ewpa_check_same( 'the list reads newest first', array( 'https://www.cursor.com/bot/mcp/oauth/callback', 'https://grok.com/a' ), array_column( ewpa_oauth_get_refused_callbacks(), 'uri' ) );
+ewpa_set_allowlist( $cb_main . "\nhttps://grok.com/a" );
+ewpa_check_same( 'a callback the allowlist now allows is not listed', array( 'https://www.cursor.com/bot/mcp/oauth/callback' ), array_column( ewpa_oauth_get_refused_callbacks(), 'uri' ) );
+ewpa_oauth_save_callback_allowlist( $cb_main . "\nhttps://grok.com/a" );
+ewpa_check_same( 'saving the allowlist prunes callbacks it now allows', array( 'https://www.cursor.com/bot/mcp/oauth/callback' ), ewpa_refused_uris() );
+$GLOBALS['ewpa_test_options'][ EWPA_REFUSED_CALLBACKS_OPTION ] = 'garbage';
+ewpa_check_same( 'a corrupt stored value reads as an empty list', array(), ewpa_oauth_get_refused_callbacks() );
+
+echo '--- refused callbacks: where they come from ---' . PHP_EOL;
+ewpa_reset_refused();
+ewpa_set_allowlist( $cb_main );
+$result = ewpa_oauth_create_client(
+	array(
+		'client_name'   => 'Grok',
+		'redirect_uris' => array( 'https://grok.com/connectors/oauth/callback' ),
+	),
+	'dcr'
+);
+ewpa_check( 'a self-registration with a refused callback still fails', true, is_wp_error( $result ) && 'invalid_redirect_uri' === $result->get_error_code() );
+ewpa_check_same( 'and its callback is recorded', array( 'https://grok.com/connectors/oauth/callback' ), ewpa_refused_uris() );
+
+ewpa_reset_refused();
+ewpa_oauth_create_client( array( 'redirect_uris' => array( 'https://grok.com/connectors/oauth/callback' ) ), 'manual' );
+ewpa_check_same( 'a client created by hand records nothing', array(), ewpa_refused_uris() );
+
+$grok_client = array( 'client_name' => 'Grok' );
+ewpa_reset_refused();
+$GLOBALS['ewpa_test_caps'] = array( 'read' );
+ewpa_oauth_record_authorize_refusal( 'https://grok.com/connectors/oauth/callback', $grok_client );
+ewpa_check_same( 'a refusal at sign-in by a non-administrator records nothing', array(), ewpa_refused_uris() );
+$GLOBALS['ewpa_test_caps'] = array( 'read', 'manage_options' );
+ewpa_oauth_record_authorize_refusal( 'https://grok.com/connectors/oauth/callback', $grok_client );
+ewpa_check_same( 'a refusal at sign-in by an administrator is recorded', array( 'https://grok.com/connectors/oauth/callback' ), ewpa_refused_uris() );
+ewpa_check( 'recorded with the authorize source', true, 'authorize' === $GLOBALS['ewpa_test_options'][ EWPA_REFUSED_CALLBACKS_OPTION ][0]['source'] );
+ewpa_reset_refused();
+ewpa_oauth_record_authorize_refusal( $cb_main, $grok_client );
+ewpa_check_same( 'an allowed but unregistered callback is not recorded', array(), ewpa_refused_uris() );
+
+ewpa_reset_cimd();
+ewpa_reset_refused();
+ewpa_set_allowlist( $cb_other );
+ewpa_serve_cimd( array_merge( $cimd_doc, array( 'redirect_uris' => array( 'https://chatgpt.com/r1', 'https://chatgpt.com/r2', 'https://chatgpt.com/r3', 'https://chatgpt.com/r4' ) ) ) );
+ewpa_oauth_resolve_cimd( $cimd_id );
+ewpa_check( 'a metadata document records at most 3 of its callbacks', true, 3 === count( ewpa_refused_uris() ) && ! in_array( 'https://chatgpt.com/r4', ewpa_refused_uris(), true ) );
+
+ewpa_reset_cimd();
+ewpa_reset_refused();
+ewpa_serve_cimd( $cimd_doc );
+ewpa_oauth_resolve_cimd( $cimd_id );
+ewpa_check_same( 'a metadata document with no allowed callback records its callbacks', array( $cb_extra, $cb_main ), ewpa_refused_uris() );
+ewpa_check( 'recorded with the connector name and the cimd source', true, 'ChatGPT' === $GLOBALS['ewpa_test_options'][ EWPA_REFUSED_CALLBACKS_OPTION ][0]['client_name'] && 'cimd' === $GLOBALS['ewpa_test_options'][ EWPA_REFUSED_CALLBACKS_OPTION ][0]['source'] );
 
 echo PHP_EOL;
 

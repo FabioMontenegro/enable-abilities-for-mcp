@@ -155,7 +155,9 @@ registered while it was allowed.
 The same list doubles as the SSRF gate for metadata fetches: a `client_id` URL is only ever
 dereferenced when its host already appears in the allowlist.
 
-To find the exact callback a connector such as Grok or Cursor uses, instead of guessing, read
+To find the exact callback a connector such as Grok or Cursor uses, instead of guessing, check
+**Recently refused callback URLs** below the list, which offers an **Add to list** button for each
+URL the list refused (anyone can make a URL appear there, so add only one you recognize), or read
 it from the registration error ("… is not in the allowed callback URLs list"), from the
 `redirect_uri` parameter of the `/oauth/authorize` page, or, with `WP_DEBUG` and `WP_DEBUG_LOG`
 on, from the `provided` value of `[MCP][AUTHORIZE] rejected: redirect_uri not registered or no longer allowed`

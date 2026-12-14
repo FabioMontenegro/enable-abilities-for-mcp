@@ -254,6 +254,7 @@ Turn on the OAuth server on the Connection tab, then turn on **ChatGPT & Other O
 
 Exactly the one the connector sends, and nothing else. Every connector sends users back to its own callback URL, and the plugin lets a connector through only when that URL matches a line in **Allowed callback URLs**. Guessing usually ends with a long list where most lines are never used. Find the real URL in one of these places:
 
+* **Recently refused callback URLs**, right below the list on the Connection tab. After a failed attempt it shows the refused URL, the connector name and when it happened, with an **Add to list** button. Add only a URL from a connector you just tried yourself, then click **Save callback URLs**.
 * The error itself. When a connector registers, a refused callback comes back as "https://… is not in the allowed callback URLs list". When a connector identifies with a metadata URL, the sign-in error page names the callbacks it wants.
 * The address bar of the sign-in page (`/oauth/authorize`). Its `redirect_uri` parameter is the callback, URL-encoded.
 * With `WP_DEBUG` and `WP_DEBUG_LOG` on, `[MCP][AUTHORIZE] rejected: redirect_uri not registered or no longer allowed` lines in `wp-content/debug.log`. The `provided` value is the URL that was refused.
@@ -278,7 +279,8 @@ Yes — strict OAuth clients require a direct `200` on `/.well-known/oauth-autho
 
 == Changelog ==
 
-= 3.1.2 =
+= 3.2.0 =
+* New: the Connection tab lists the callback URLs your allowlist recently refused, with the connector name and an Add to list button, so you can add the exact URL a connector such as Grok or Cursor uses instead of guessing it.
 * Fix: changes to Allowed callback URLs now apply immediately to connectors that identify with a metadata URL (CIMD).
 
 = 3.1.1 =

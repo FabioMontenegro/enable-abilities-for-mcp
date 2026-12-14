@@ -684,6 +684,7 @@ function ewpa_render_settings_page(): void {
 				$ewpa_conn_on        = (bool) get_option( EWPA_CONNECTORS_OPTION, false );
 				$ewpa_conn_callbacks = implode( "\n", ewpa_oauth_get_callback_allowlist() );
 				$ewpa_conn_clients   = ewpa_oauth_get_clients();
+				$ewpa_conn_refused   = ewpa_oauth_get_refused_callbacks();
 				$ewpa_conn_nonce     = wp_create_nonce( 'ewpa_connectors_nonce' );
 				$ewpa_register_url   = home_url( '/oauth/register' );
 
@@ -752,6 +753,68 @@ function ewpa_render_settings_page(): void {
 							</button>
 							<span class="description" id="ewpa-conn-callbacks-msg" style="font-size: 12px;"></span>
 						</p>
+
+						<?php /* ── Recently refused callbacks ──────────────── */ ?>
+						<?php
+						$ewpa_refused_sources = array(
+							'register'  => __( 'Registration', 'enable-abilities-for-mcp' ),
+							'cimd'      => __( 'Metadata URL', 'enable-abilities-for-mcp' ),
+							'authorize' => __( 'Sign-in', 'enable-abilities-for-mcp' ),
+						);
+						?>
+						<?php if ( ! empty( $ewpa_conn_refused ) ) : ?>
+							<div id="ewpa-conn-refused" style="margin-top: 16px; padding: 12px 14px; background: #fcf9e8; border: 1px solid #f0e6b8;">
+								<h4 style="margin: 0 0 4px; font-size: 13px;"><?php esc_html_e( 'Recently refused callback URLs', 'enable-abilities-for-mcp' ); ?></h4>
+								<p class="description" style="margin: 0 0 8px;">
+									<?php esc_html_e( 'A connector asked to send users back to these URLs and the list above refused them. If you just tried to connect one of these connectors yourself, add its URL and save. Anyone can make a URL appear here, so never add one you do not recognize.', 'enable-abilities-for-mcp' ); ?>
+								</p>
+								<table class="widefat striped">
+									<thead>
+										<tr>
+											<th><?php esc_html_e( 'Callback URL', 'enable-abilities-for-mcp' ); ?></th>
+											<th style="width: 22%;"><?php esc_html_e( 'Connector', 'enable-abilities-for-mcp' ); ?></th>
+											<th style="width: 14%;"><?php esc_html_e( 'When', 'enable-abilities-for-mcp' ); ?></th>
+											<th style="width: 110px;"></th>
+										</tr>
+									</thead>
+									<tbody>
+										<?php foreach ( $ewpa_conn_refused as $ewpa_refused ) : ?>
+											<?php
+											$ewpa_refused_source = $ewpa_refused_sources[ $ewpa_refused['source'] ] ?? '';
+											?>
+											<tr>
+												<td>
+													<strong><?php echo esc_html( (string) wp_parse_url( $ewpa_refused['uri'], PHP_URL_HOST ) ); ?></strong><br>
+													<code style="word-break: break-all;"><?php echo esc_html( $ewpa_refused['uri'] ); ?></code>
+												</td>
+												<td>
+													<?php echo esc_html( '' !== $ewpa_refused['client_name'] ? $ewpa_refused['client_name'] : __( 'Unnamed', 'enable-abilities-for-mcp' ) ); ?>
+													<?php if ( '' !== $ewpa_refused_source ) : ?>
+														<br><span class="description" style="font-size: 12px;"><?php echo esc_html( $ewpa_refused_source ); ?></span>
+													<?php endif; ?>
+												</td>
+												<td>
+													<?php
+													echo esc_html(
+														sprintf(
+															/* translators: %s: human-readable time difference, e.g. "5 mins" */
+															__( '%s ago', 'enable-abilities-for-mcp' ),
+															human_time_diff( $ewpa_refused['time'] )
+														)
+													);
+													?>
+												</td>
+												<td>
+													<button type="button" class="button ewpa-conn-add-refused" data-uri="<?php echo esc_attr( $ewpa_refused['uri'] ); ?>">
+														<?php esc_html_e( 'Add to list', 'enable-abilities-for-mcp' ); ?>
+													</button>
+												</td>
+											</tr>
+										<?php endforeach; ?>
+									</tbody>
+								</table>
+							</div>
+						<?php endif; ?>
 
 						<?php /* ── Registered clients ──────────────────────── */ ?>
 						<h4 style="margin: 22px 0 4px; font-size: 13px;"><?php esc_html_e( 'Registered connectors', 'enable-abilities-for-mcp' ); ?></h4>
@@ -920,6 +983,26 @@ function ewpa_render_settings_page(): void {
 										msg.textContent = ( result && result.data && result.data.message ) || '<?php echo esc_js( __( 'Could not save.', 'enable-abilities-for-mcp' ) ); ?>';
 									}
 								} );
+							} );
+						}
+
+						var refused = document.getElementById( 'ewpa-conn-refused' );
+						if ( refused ) {
+							refused.addEventListener( 'click', function ( event ) {
+								var button = event.target.closest( '.ewpa-conn-add-refused' );
+								if ( ! button ) {
+									return;
+								}
+								var field = document.getElementById( 'ewpa-conn-callbacks' );
+								var msg   = document.getElementById( 'ewpa-conn-callbacks-msg' );
+								var uri   = button.getAttribute( 'data-uri' );
+								var lines = field.value.split( /\r?\n/ ).map( function ( line ) { return line.trim(); } );
+								if ( lines.indexOf( uri ) === -1 ) {
+									field.value = field.value.replace( /\s*$/, '' ) + ( field.value.trim() ? '\n' : '' ) + uri;
+								}
+								button.disabled = true;
+								msg.textContent = '<?php echo esc_js( __( 'Added to the list. Click Save callback URLs to apply it.', 'enable-abilities-for-mcp' ) ); ?>';
+								field.focus();
 							} );
 						}
 
