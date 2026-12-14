@@ -250,6 +250,20 @@ In almost every reported case the OAuth flow is fine and the request never reach
 
 Turn on the OAuth server on the Connection tab, then turn on **ChatGPT & Other OAuth Connectors** below it. Check the **Allowed callback URLs** box — it is prefilled with the callbacks ChatGPT is commonly seen to use, so confirm the exact one your connector screen shows and delete the rest. Save, then in ChatGPT turn on Developer mode (available on paid plans) and create a connector with the same MCP server URL. ChatGPT reads the discovery document, finds `registration_endpoint`, registers itself, and runs the normal login-and-consent flow. The callback allowlist is the security boundary: a self-registered client can only ever return a user to a URL you listed.
 
+= Grok, Cursor or another connector fails at the callback step — which callback URLs do I add? =
+
+Exactly the one the connector sends, and nothing else. Every connector sends users back to its own callback URL, and the plugin lets a connector through only when that URL matches a line in **Allowed callback URLs**. Guessing usually ends with a long list where most lines are never used. Find the real URL in one of these places:
+
+* The error itself. When a connector registers, a refused callback comes back as "https://… is not in the allowed callback URLs list". When a connector identifies with a metadata URL, the sign-in error page names the callbacks it wants.
+* The address bar of the sign-in page (`/oauth/authorize`). Its `redirect_uri` parameter is the callback, URL-encoded.
+* With `WP_DEBUG` and `WP_DEBUG_LOG` on, `[MCP][AUTHORIZE] rejected: redirect_uri not registered or no longer allowed` lines in `wp-content/debug.log`. The `provided` value is the URL that was refused.
+
+Then add that URL, save, and connect again. Matching follows these rules:
+
+* `*` stands for any characters inside the path, including none. `https://example.com/oauth/*` covers `https://example.com/oauth/` and `https://example.com/oauth/callback`, but not `https://example.com/oauth` without the final slash.
+* The host must match exactly. `cursor.com` and `www.cursor.com` are different hosts and each needs its own line.
+* Each https host in the list is also trusted to publish a connector's metadata document. List only hosts of connectors you actually use.
+
 = The ChatGPT connector fails with "metadata must advertise PKCE support with code_challenge_methods_supported containing S256" — why? =
 
 The discovery documents do advertise `S256`, and checking them in a browser proves nothing: ChatGPT reads them server-side with the same non-browser User-Agent Claude uses (`python-httpx`). When a WAF or bot protection answers that request with a 403 or an HTML challenge page, ChatGPT never gets the authorization-server document and falls back to the protected-resource document, which has no PKCE field — hence this error. Diagnose it like the claude.ai case above, with `curl -A "python-httpx/0.28.1" https://your-site.com/.well-known/oauth-authorization-server` from an external machine, and ask your host to allow that User-Agent for `/.well-known/oauth-*`, `/oauth/*`, and `/wp-json/mcp/*`. With `WP_DEBUG_LOG` on, `[DISCOVERY] request received` lines in `wp-content/debug.log` tell you whether the request reached WordPress at all.

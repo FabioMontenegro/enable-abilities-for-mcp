@@ -155,6 +155,13 @@ registered while it was allowed.
 The same list doubles as the SSRF gate for metadata fetches: a `client_id` URL is only ever
 dereferenced when its host already appears in the allowlist.
 
+To find the exact callback a connector such as Grok or Cursor uses, instead of guessing, read
+it from the registration error ("… is not in the allowed callback URLs list"), from the
+`redirect_uri` parameter of the `/oauth/authorize` page, or, with `WP_DEBUG` and `WP_DEBUG_LOG`
+on, from the `provided` value of `[MCP][AUTHORIZE] rejected: redirect_uri not registered or no longer allowed`
+lines in `wp-content/debug.log`. Note that `https://host/path/*` covers `https://host/path/` but
+not `https://host/path`, and that `cursor.com` and `www.cursor.com` are different hosts.
+
 ### Endpoints
 
 Served from `home_url()`, so they follow the Site Address on subdirectory installs.
