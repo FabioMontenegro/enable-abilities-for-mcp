@@ -5,7 +5,7 @@ Tags: mcp, ai, rest-api, content-management, woocommerce
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.0
-Stable tag: 3.1.1
+Stable tag: 3.2.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -282,6 +282,7 @@ Yes — strict OAuth clients require a direct `200` on `/.well-known/oauth-autho
 = 3.2.0 =
 * New: the Connection tab lists the callback URLs your allowlist recently refused, with the connector name and an Add to list button, so you can add the exact URL a connector such as Grok or Cursor uses instead of guessing it.
 * Fix: changes to Allowed callback URLs now apply immediately to connectors that identify with a metadata URL (CIMD).
+* Docs: new FAQ on finding the exact callback URL a connector uses.
 
 = 3.1.1 =
 Security release. A user let in through the editing capability that the WooCommerce read abilities still accept, such as a marketplace vendor, could read other vendors' private products and drafts. Update as soon as possible.
@@ -431,6 +432,9 @@ Security release. Text that visitors and customers write, such as comments and o
 * See [changelog.txt](https://plugins.trac.wordpress.org/browser/enable-abilities-for-mcp/trunk/changelog.txt) for the full history of older versions.
 
 == Upgrade Notice ==
+
+= 3.2.0 =
+Removing a URL from Allowed callback URLs now takes effect at once for every connector. The Connection tab also lists recently refused callback URLs so you can add the exact one.
 
 = 3.1.1 =
 Security release. Marketplace vendors could read other vendors' private products and drafts through the WooCommerce read abilities. Update as soon as possible.
