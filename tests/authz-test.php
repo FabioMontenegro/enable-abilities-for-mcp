@@ -258,6 +258,15 @@ function add_post_meta( $post_id, $key, $value ) {
 	return true;
 }
 
+function delete_post_meta( $post_id, $key, $value = '' ) {
+	unset( $GLOBALS['ewpa_meta'][ absint( $post_id ) ][ $key ] );
+	return true;
+}
+
+function did_action( $hook ) {
+	return 0;
+}
+
 function get_post_meta( $post_id, $key = '', $single = false ) {
 	if ( '' === $key ) {
 		$out = array();
@@ -576,6 +585,25 @@ require dirname( __DIR__ ) . '/includes/multilanguage.php';
 require dirname( __DIR__ ) . '/includes/thirdparty.php';
 require dirname( __DIR__ ) . '/includes/ability-guards.php';
 require dirname( __DIR__ ) . '/includes/abilities.php';
+require __DIR__ . '/doubles/elementor.php';
+
+/**
+ * $wpdb double: update() writes post fields to the post fixtures.
+ */
+class Ewpa_Test_Wpdb {
+	/** @var string */
+	public $posts = 'wp_posts';
+
+	public function update( $table, $data, $where ) {
+		foreach ( $data as $field => $value ) {
+			$GLOBALS['ewpa_posts'][ $where['ID'] ]->{$field} = $value;
+		}
+		return 1;
+	}
+}
+$GLOBALS['wpdb'] = new Ewpa_Test_Wpdb();
+
+function clean_post_cache( $post ) {}
 
 /*
  * ==========================================================================
@@ -3515,6 +3543,193 @@ foreach ( array( 'ewpa/wc-get-orders', 'ewpa/wc-get-order' ) as $ewpa_wc_ability
 		true !== ewpa_callback_permission( $ewpa_wc_ability, array( 'order_id' => 1 ) )
 	);
 }
+
+/*
+ * ==========================================================================
+ * T5.1 — Elementor edits refresh only the edited document (GitHub issue #6, 3.2.1)
+ *
+ * The Elementor abilities used to call files_manager->clear_cache(), which
+ * deletes the CSS of every page and makes cache plugins purge the whole site.
+ * They now save through Elementor's Document::save(). When Elementor drops an
+ * element (an unregistered widget type), refuses the save, or throws, the
+ * previous _elementor_data is kept and the ability returns an error.
+ * Post 102 is the Contributor's own draft.
+ * ==========================================================================
+ */
+
+/**
+ * Gives post 102 a section with a text widget and a widget from another plugin, and makes Elementor active.
+ *
+ * @param string   $mode    Document double mode: save, refuse or throw.
+ * @param string[] $unknown Widget types Elementor has not registered.
+ * @return Ewpa_Fake_Elementor_Document
+ */
+function ewpa_elementor_fixture( string $mode = 'save', array $unknown = array() ): Ewpa_Fake_Elementor_Document {
+	$GLOBALS['ewpa_meta'][102]['_elementor_data']          = json_encode(
+		array(
+			array(
+				'id'       => 'sec1',
+				'elType'   => 'section',
+				'elements' => array(
+					array(
+						'id'         => 'abc',
+						'elType'     => 'widget',
+						'widgetType' => 'text-editor',
+						'settings'   => array( 'editor' => '<p>Old</p>' ),
+					),
+					array(
+						'id'         => 'def',
+						'elType'     => 'widget',
+						'widgetType' => 'jet-listing-grid',
+						'settings'   => array(),
+					),
+				),
+			),
+		)
+	);
+	$GLOBALS['ewpa_meta'][102]['_elementor_element_cache'] = 'cached';
+	$GLOBALS['ewpa_posts'][102]->post_content              = 'Original text';
+
+	$document                  = new Ewpa_Fake_Elementor_Document( 102 );
+	$document->mode            = $mode;
+	$document->unknown_widgets = $unknown;
+
+	$documents                  = new Ewpa_Fake_Elementor_Documents();
+	$documents->documents[102] = $document;
+
+	$plugin                = new \Elementor\Plugin();
+	$plugin->documents     = $documents;
+	$plugin->files_manager = new Ewpa_Fake_Elementor_Files_Manager();
+	$plugin->dynamic_tags  = new Ewpa_Fake_Elementor_Dynamic_Tags();
+
+	\Elementor\Plugin::$instance              = $plugin;
+	\Elementor\Core\Files\CSS\Post::$deleted = array();
+
+	return $document;
+}
+
+/**
+ * Number of site-wide cache purges since the fixture was built.
+ *
+ * @return int
+ */
+function ewpa_elementor_site_clears(): int {
+	return \Elementor\Plugin::$instance->files_manager->clears;
+}
+
+/**
+ * Settings stored for element abc of post 102.
+ *
+ * @return array
+ */
+function ewpa_elementor_abc_settings(): array {
+	$data = json_decode( (string) $GLOBALS['ewpa_meta'][102]['_elementor_data'], true );
+	return $data[0]['elements'][0]['settings'] ?? array();
+}
+
+$ewpa_update_input = array(
+	'post_id'    => 102,
+	'element_id' => 'abc',
+	'settings'   => array( 'editor' => '<p>New</p>' ),
+);
+$ewpa_bind_input   = array(
+	'post_id'    => 102,
+	'element_id' => 'abc',
+	'setting'    => 'editor',
+	'source'     => 'post_title',
+);
+
+// Update element: saved through the document, no site-wide purge.
+ewpa_reset();
+$ewpa_document = ewpa_elementor_fixture();
+$ewpa_result   = ewpa_callback( 'ewpa/elementor-update-element' )( $ewpa_update_input );
+ewpa_check( 'elementor_update_succeeds_through_the_document_api', ! is_wp_error( $ewpa_result ) && array( 'abc' ) === ( $ewpa_result['updated'] ?? null ) );
+ewpa_check(
+	'elementor_update_saves_through_document_save',
+	1 === count( $ewpa_document->saves )
+		&& '<p>New</p>' === ( $ewpa_document->saves[0]['elements'][0]['elements'][0]['settings']['editor'] ?? null )
+		&& '<p>New</p>' === ( ewpa_elementor_abc_settings()['editor'] ?? null )
+);
+ewpa_check( 'elementor_update_does_not_clear_the_whole_site_cache', 0 === ewpa_elementor_site_clears() );
+
+// Bind dynamic field: same path.
+ewpa_reset();
+$ewpa_document = ewpa_elementor_fixture();
+$ewpa_result   = ewpa_callback( 'ewpa/elementor-bind-dynamic-field' )( $ewpa_bind_input );
+ewpa_check(
+	'elementor_bind_saves_through_document_save',
+	! is_wp_error( $ewpa_result )
+		&& 1 === count( $ewpa_document->saves )
+		&& false !== strpos( (string) ( ewpa_elementor_abc_settings()['__dynamic__']['editor'] ?? '' ), 'name="post-title"' )
+);
+ewpa_check( 'elementor_bind_does_not_clear_the_whole_site_cache', 0 === ewpa_elementor_site_clears() );
+
+// Elementor drops an element whose widget type is not registered: the previous data is kept.
+foreach ( array( 'ewpa/elementor-update-element' => $ewpa_update_input, 'ewpa/elementor-bind-dynamic-field' => $ewpa_bind_input ) as $ewpa_ability => $ewpa_input ) {
+	$ewpa_label = str_replace( array( 'ewpa/elementor-', '-' ), array( '', '_' ), $ewpa_ability );
+	ewpa_reset();
+	ewpa_elementor_fixture( 'save', array( 'jet-listing-grid' ) );
+	$ewpa_before = $GLOBALS['ewpa_meta'][102]['_elementor_data'];
+	$ewpa_result = ewpa_callback( $ewpa_ability )( $ewpa_input );
+	ewpa_check(
+		"elementor_{$ewpa_label}_refuses_to_drop_an_unregistered_widget",
+		is_wp_error( $ewpa_result ) && 'elementor_elements_dropped' === $ewpa_result->get_error_code()
+			&& false !== strpos( $ewpa_result->get_error_message(), 'def' )
+	);
+	ewpa_check( "elementor_{$ewpa_label}_keeps_the_previous_data_when_a_widget_is_dropped", $ewpa_before === $GLOBALS['ewpa_meta'][102]['_elementor_data'] );
+	ewpa_check( "elementor_{$ewpa_label}_keeps_the_previous_post_content_when_a_widget_is_dropped", 'Original text' === $GLOBALS['ewpa_posts'][102]->post_content );
+}
+
+// Two elements share an id and Elementor drops one of them: still caught.
+ewpa_reset();
+ewpa_elementor_fixture( 'save', array( 'jet-listing-grid' ) );
+$GLOBALS['ewpa_meta'][102]['_elementor_data'] = str_replace( '"id":"def"', '"id":"abc"', $GLOBALS['ewpa_meta'][102]['_elementor_data'] );
+$ewpa_before                                  = $GLOBALS['ewpa_meta'][102]['_elementor_data'];
+$ewpa_result                                  = ewpa_callback( 'ewpa/elementor-update-element' )( $ewpa_update_input );
+ewpa_check(
+	'elementor_update_catches_a_dropped_element_that_shares_its_id',
+	is_wp_error( $ewpa_result ) && 'elementor_elements_dropped' === $ewpa_result->get_error_code()
+		&& $ewpa_before === $GLOBALS['ewpa_meta'][102]['_elementor_data']
+);
+
+// Elementor refuses the save (Document::save() returns false): nothing is written.
+ewpa_reset();
+ewpa_elementor_fixture( 'refuse' );
+$ewpa_before = $GLOBALS['ewpa_meta'][102]['_elementor_data'];
+$ewpa_result = ewpa_callback( 'ewpa/elementor-update-element' )( $ewpa_update_input );
+ewpa_check(
+	'elementor_update_reports_a_refused_save',
+	is_wp_error( $ewpa_result ) && 'elementor_save_refused' === $ewpa_result->get_error_code()
+		&& $ewpa_before === $GLOBALS['ewpa_meta'][102]['_elementor_data']
+);
+
+// Elementor throws halfway: the previous data is put back.
+ewpa_reset();
+ewpa_elementor_fixture( 'throw' );
+$ewpa_before = $GLOBALS['ewpa_meta'][102]['_elementor_data'];
+$ewpa_result = ewpa_callback( 'ewpa/elementor-update-element' )( $ewpa_update_input );
+ewpa_check(
+	'elementor_update_restores_the_data_when_elementor_throws',
+	is_wp_error( $ewpa_result ) && 'elementor_save_failed' === $ewpa_result->get_error_code()
+		&& $ewpa_before === $GLOBALS['ewpa_meta'][102]['_elementor_data']
+		&& 'Original text' === $GLOBALS['ewpa_posts'][102]->post_content
+);
+
+// No document API for this post: written directly, and only this post's cache is refreshed.
+ewpa_reset();
+ewpa_elementor_fixture();
+\Elementor\Plugin::$instance->documents->documents = array();
+$ewpa_result = ewpa_callback( 'ewpa/elementor-update-element' )( $ewpa_update_input );
+ewpa_check(
+	'elementor_update_without_a_document_refreshes_only_this_post',
+	! is_wp_error( $ewpa_result )
+		&& '<p>New</p>' === ( ewpa_elementor_abc_settings()['editor'] ?? null )
+		&& array( 102 ) === \Elementor\Core\Files\CSS\Post::$deleted
+		&& ! isset( $GLOBALS['ewpa_meta'][102]['_elementor_element_cache'] )
+		&& 0 === ewpa_elementor_site_clears()
+);
+
+\Elementor\Plugin::$instance = null;
 
 echo PHP_EOL;
 if ( $ewpa_failures > 0 ) {

@@ -11,6 +11,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/elementor-save.php';
+
 /**
  * Returns a post meta value as string, with a fallback default.
  *
@@ -9616,7 +9618,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/elementor-bind-dynamic-field',
 			array(
 				'label'               => __( 'Elementor: Bind Dynamic Field', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Binds a single Elementor widget setting to a dynamic tag. source=post_title uses the native Post Title tag; source=meta uses a JetEngine dynamic field reading the given meta_key. Edits _elementor_data server-side, validates the tree, injects the __dynamic__ binding using Elementor own tag encoder, saves, and clears Elementor cache. Requires Elementor (Elementor Pro for post_title, JetEngine for meta).', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Binds a single Elementor widget setting to a dynamic tag. source=post_title uses the native Post Title tag; source=meta uses a JetEngine dynamic field reading the given meta_key. Edits _elementor_data server-side, validates the tree, injects the __dynamic__ binding using Elementor own tag encoder, and saves through Elementor own document API, which refreshes only this page CSS and cache. Requires Elementor (Elementor Pro for post_title, JetEngine for meta).', 'enable-abilities-for-mcp' ),
 				'category'            => 'elementor',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -9771,15 +9773,9 @@ function ewpa_register_custom_abilities(): void {
 						return new WP_Error( 'element_not_found', __( 'Element id not found in _elementor_data.', 'enable-abilities-for-mcp' ) );
 					}
 
-					$json = wp_json_encode( $data );
-					if ( false === $json ) {
-						return new WP_Error( 'encode_failed', __( 'Failed to encode the modified Elementor data.', 'enable-abilities-for-mcp' ) );
-					}
-
-					update_post_meta( $post_id, '_elementor_data', wp_slash( $json ) );
-
-					if ( isset( \Elementor\Plugin::$instance->files_manager ) && method_exists( \Elementor\Plugin::$instance->files_manager, 'clear_cache' ) ) {
-						\Elementor\Plugin::$instance->files_manager->clear_cache();
+					$saved = ewpa_elementor_save_data( $post_id, $data, $raw );
+					if ( is_wp_error( $saved ) ) {
+						return $saved;
 					}
 
 					return array(
@@ -9915,7 +9911,7 @@ function ewpa_register_custom_abilities(): void {
 			'ewpa/elementor-update-element',
 			array(
 				'label'               => __( 'Elementor: Update Element', 'enable-abilities-for-mcp' ),
-				'description'         => __( 'Updates the settings of a single Elementor element by id (static content or styles). Provided keys are merged into the element settings; other keys are preserved. Examples: {"title":"New heading"} for a heading, {"text":"Click"} for a button, {"editor":"<p>HTML</p>"} for a text-editor. Saves and clears Elementor cache. Batch mode: pass an edits[] array to update multiple elements in a single call.', 'enable-abilities-for-mcp' ),
+				'description'         => __( 'Updates the settings of a single Elementor element by id (static content or styles). Provided keys are merged into the element settings; other keys are preserved. Examples: {"title":"New heading"} for a heading, {"text":"Click"} for a button, {"editor":"<p>HTML</p>"} for a text-editor. Saves through Elementor own document API, which refreshes only this page CSS and cache. Batch mode: pass an edits[] array to update multiple elements in a single call.', 'enable-abilities-for-mcp' ),
 				'category'            => 'elementor',
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -9984,9 +9980,9 @@ function ewpa_register_custom_abilities(): void {
 					}
 
 					/*
-					 * This writes _elementor_data directly, so Elementor's own save path, which
-					 * filters HTML for users without unfiltered_html, never runs. Filter it here,
-					 * as WordPress does for post content.
+					 * Elementor's save path filters HTML for users without unfiltered_html, but
+					 * when its document API is unavailable the data is written directly. Filter it
+					 * here too, as WordPress does for post content.
 					 */
 					if ( ! current_user_can( 'unfiltered_html' ) ) {
 						$edits = array_map( 'ewpa_kses_settings', $edits );
@@ -10024,14 +10020,9 @@ function ewpa_register_custom_abilities(): void {
 						return new WP_Error( 'element_not_found', __( 'None of the given element ids were found in _elementor_data.', 'enable-abilities-for-mcp' ) );
 					}
 
-					$json = wp_json_encode( $data );
-					if ( false === $json ) {
-						return new WP_Error( 'encode_failed', __( 'Failed to encode the modified Elementor data.', 'enable-abilities-for-mcp' ) );
-					}
-					update_post_meta( $post_id, '_elementor_data', wp_slash( $json ) );
-
-					if ( class_exists( '\Elementor\Plugin' ) && isset( \Elementor\Plugin::$instance->files_manager ) && method_exists( \Elementor\Plugin::$instance->files_manager, 'clear_cache' ) ) {
-						\Elementor\Plugin::$instance->files_manager->clear_cache();
+					$saved = ewpa_elementor_save_data( $post_id, $data, $raw );
+					if ( is_wp_error( $saved ) ) {
+						return $saved;
 					}
 
 					return array(
