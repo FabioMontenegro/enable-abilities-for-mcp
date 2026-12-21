@@ -197,6 +197,38 @@ foreach ( array( 'WPMedia\\MCP\\OAuth\\Context', 'WPMedia\\MCP\\OAuth\\Auth\\Cla
 	);
 }
 
+// ─── Long OAuth states (issue #7, patches/mcp-oauth-69-hash-state-key.patch) ─
+
+echo "\n== state transient key ==\n";
+
+// includes/oauth-connectors.php ewpa_oauth_state_key() — and, through the patch, the
+// library's own authorize, callback and consent endpoints.
+ewpa_check_method( 'WPMedia\\MCP\\OAuth\\Auth\\AuthorizeEndpoint', 'state_key', true, 1 );
+ewpa_check_method( 'WPMedia\\MCP\\OAuth\\Auth\\AuthorizeEndpoint', 'stored_state_key', true, 1 );
+
+if ( method_exists( 'WPMedia\\MCP\\OAuth\\Auth\\AuthorizeEndpoint', 'state_key' ) ) {
+	// Muse sends a 180-character state; transient names must fit in 172.
+	$ewpa_key = \WPMedia\MCP\OAuth\Auth\AuthorizeEndpoint::state_key( str_repeat( 'x', 180 ) );
+	ewpa_check( 'a_180_character_state_fits_a_transient_name', strlen( $ewpa_key ) <= 172, strlen( $ewpa_key ) . ' characters' );
+}
+
+/**
+ * Tells whether a library file still builds the state key from the bare state.
+ *
+ * @param string $root Plugin root.
+ * @param string $file File under vendor/wp-media/mcp-oauth/inc.
+ * @return bool
+ */
+function ewpa_library_reads_bare_state_key( string $root, string $file ): bool {
+	$source = (string) file_get_contents( $root . '/vendor/wp-media/mcp-oauth/inc/' . $file );
+
+	return 1 === preg_match( '/\$state_key\s*=\s*\'mcp_oauth_state_\'\s*\.\s*\$state\s*;/', $source );
+}
+
+foreach ( array( 'Auth/AuthorizeCallback.php', 'Auth/ConsentEndpoint.php' ) as $ewpa_file ) {
+	ewpa_check( 'patched_' . basename( $ewpa_file, '.php' ) . '_reads_the_hashed_key', ! ewpa_library_reads_bare_state_key( $ewpa_root, $ewpa_file ) );
+}
+
 // ─── Filters we hook ────────────────────────────────────────────────────────
 
 echo "\n== filters this plugin hooks ==\n";

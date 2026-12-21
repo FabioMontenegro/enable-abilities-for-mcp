@@ -61,6 +61,10 @@ if (-not $SkipVendor) {
     New-Item -ItemType Directory -Path $build | Out-Null
     Copy-Item (Join-Path $src "composer.json") $build -Force
     Copy-Item (Join-Path $src "composer.lock") $build -Force
+    # composer.json runs patches/apply.php after install: the shipped vendor gets the
+    # same library patches as the development one, and a patch that no longer applies
+    # fails the install below.
+    Copy-Item -Recurse (Join-Path $src "patches") (Join-Path $build "patches") -Force
 
     composer install --no-dev --optimize-autoloader --no-interaction --quiet --working-dir="$build"
     if ($LASTEXITCODE -ne 0) {

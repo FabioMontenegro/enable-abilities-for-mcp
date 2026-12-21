@@ -1417,7 +1417,7 @@ function ewpa_oauth_maybe_handle_authorize(): void {
 		ewpa_oauth_redirect_error( $redirect_uri, 'invalid_request', '' );
 	}
 
-	set_transient(
+	$stored = set_transient(
 		ewpa_oauth_state_key( $state ),
 		array(
 			'client_id'             => $client_id,
@@ -1432,6 +1432,25 @@ function ewpa_oauth_maybe_handle_authorize(): void {
 		),
 		60
 	);
+
+	// Fail here, naming the cause, rather than at the callback with a misleading
+	// "expired state" (a transient name that is too long is never stored).
+	if ( ! $stored ) {
+		ewpa_oauth_log(
+			'AUTHORIZE',
+			'rejected: state transient could not be stored',
+			array(
+				'client_id'    => $client_id,
+				'state_length' => strlen( $state ),
+			)
+		);
+
+		wp_die(
+			esc_html__( 'This site could not store the authorization request, so the connection cannot continue. Please try again; if it keeps failing, report it to the site administrator.', 'enable-abilities-for-mcp' ),
+			esc_html__( 'OAuth Error', 'enable-abilities-for-mcp' ),
+			array( 'response' => 500 )
+		);
+	}
 
 	$callback_url = add_query_arg( 'state', rawurlencode( $state ), home_url( '/oauth/authorize-callback' ) );
 

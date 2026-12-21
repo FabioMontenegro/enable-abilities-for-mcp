@@ -1,0 +1,2 @@
+# git apply needs the vendor patches byte for byte, whatever core.autocrlf says.
+*.patch -text

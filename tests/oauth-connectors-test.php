@@ -334,6 +334,12 @@ function get_transient( $key ) {
 }
 
 function set_transient( $key, $value, $expiration = 0 ) {
+	// Like WordPress without a persistent object cache: '_transient_timeout_' . $key
+	// has to fit wp_options.option_name (varchar 191), so longer names are not stored.
+	if ( strlen( $key ) > 172 ) {
+		return false;
+	}
+
 	$GLOBALS['ewpa_test_transients'][ $key ] = $value;
 	return true;
 }
@@ -639,6 +645,130 @@ ewpa_serve_cimd( $cimd_doc );
 ewpa_oauth_resolve_cimd( $cimd_id );
 ewpa_check_same( 'a metadata document with no allowed callback records its callbacks', array( $cb_extra, $cb_main ), ewpa_refused_uris() );
 ewpa_check( 'recorded with the connector name and the cimd source', true, 'ChatGPT' === $GLOBALS['ewpa_test_options'][ EWPA_REFUSED_CALLBACKS_OPTION ][0]['client_name'] && 'cimd' === $GLOBALS['ewpa_test_options'][ EWPA_REFUSED_CALLBACKS_OPTION ][0]['source'] );
+
+// ─── Authorization with a long state (issue #7) ─────────────────────────────
+
+/**
+ * Thrown by the wp_die() and wp_redirect() stand-ins, so the handler stops where
+ * WordPress would stop the request, instead of reaching exit.
+ */
+class Ewpa_Test_Halt extends Exception {
+	/**
+	 * What halted the request: 'die' or 'redirect'.
+	 *
+	 * @var string
+	 */
+	public $kind;
+
+	/**
+	 * Constructor.
+	 *
+	 * @param string $kind    'die' or 'redirect'.
+	 * @param string $message Error message or redirect target.
+	 */
+	public function __construct( string $kind, string $message ) {
+		parent::__construct( $message );
+		$this->kind = $kind;
+	}
+}
+
+// phpcs:disable -- Minimal stand-ins for what the authorize handler calls.
+function wp_unslash( $value ) {
+	return $value;
+}
+
+function esc_html( $text ) {
+	return (string) $text;
+}
+
+function esc_html__( $text, $domain = 'default' ) {
+	return $text;
+}
+
+function wp_die( $message = '', $title = '', $args = array() ) {
+	throw new Ewpa_Test_Halt( 'die', (string) $message );
+}
+
+function wp_redirect( $location, $status = 302 ) {
+	throw new Ewpa_Test_Halt( 'redirect', (string) $location );
+}
+
+function home_url( $path = '' ) {
+	return 'https://example.test' . $path;
+}
+
+function add_query_arg( $key, $value, $url ) {
+	return $url . '?' . $key . '=' . $value;
+}
+
+function is_user_logged_in() {
+	return true;
+}
+
+function get_current_user_id() {
+	return 1;
+}
+// phpcs:enable
+
+/**
+ * Runs the authorize handler for a client and returns how the request ended.
+ *
+ * @param string $client_id Client ID.
+ * @param string $state     OAuth state.
+ * @return Ewpa_Test_Halt|null
+ */
+function ewpa_run_authorize( string $client_id, string $state ): ?Ewpa_Test_Halt {
+	$_GET = array(
+		'client_id'             => $client_id,
+		'redirect_uri'          => 'https://agent.meta.ai/api/hatch/oauth/callback',
+		'response_type'         => 'code',
+		'code_challenge'        => 'challenge',
+		'code_challenge_method' => 'S256',
+		'state'                 => $state,
+	);
+
+	try {
+		ewpa_oauth_maybe_handle_authorize();
+	} catch ( Ewpa_Test_Halt $halt ) {
+		return $halt;
+	}
+
+	return null;
+}
+
+$GLOBALS['ewpa_test_options']['ewpa_oauth_enabled'] = true;
+$GLOBALS['ewpa_test_options'][ EWPA_CONNECTORS_OPTION ] = true;
+ewpa_set_allowlist( 'https://agent.meta.ai/api/hatch/oauth/callback' );
+$muse = ewpa_oauth_create_client(
+	array(
+		'client_name'   => 'Muse',
+		'redirect_uris' => array( 'https://agent.meta.ai/api/hatch/oauth/callback' ),
+	),
+	'dcr'
+);
+$long_state = str_repeat( 'a1B2c3D4e5', 18 );
+
+ewpa_check( 'the long-state fixture is 180 characters', true, 180 === strlen( $long_state ) );
+
+// Without the patched library the key is the bare state: 196 characters, too long.
+$GLOBALS['ewpa_test_transients'] = array();
+$halt = ewpa_run_authorize( (string) $muse['client_id'], $long_state );
+ewpa_check( 'a state that cannot be stored stops the flow at once', true, null !== $halt && 'die' === $halt->kind );
+ewpa_check( 'and says why, instead of a later "expired state"', true, null !== $halt && false !== strpos( $halt->getMessage(), 'could not store' ) );
+
+// With the patched library the key is hashed, whatever the state length.
+eval( 'namespace WPMedia\MCP\OAuth\Auth; class AuthorizeEndpoint { public static function state_key( string $state ): string { return "mcp_oauth_state_" . md5( $state ); } }' );
+
+$GLOBALS['ewpa_test_transients'] = array();
+$halt = ewpa_run_authorize( (string) $muse['client_id'], $long_state );
+ewpa_check( 'a 180-character state reaches the consent step', true, null !== $halt && 'redirect' === $halt->kind && 0 === strpos( $halt->getMessage(), 'https://example.test/oauth/authorize-callback' ) );
+ewpa_check( 'and is stored under the hashed key', true, isset( $GLOBALS['ewpa_test_transients'][ 'mcp_oauth_state_' . md5( $long_state ) ] ) );
+ewpa_check( 'which the callback reads back', true, ewpa_oauth_state_key( $long_state ) === 'mcp_oauth_state_' . md5( $long_state ) );
+
+$GLOBALS['ewpa_test_transients'] = array();
+$halt = ewpa_run_authorize( (string) $muse['client_id'], 'short-state' );
+ewpa_check( 'a short state still reaches the consent step', true, null !== $halt && 'redirect' === $halt->kind );
+ewpa_check( 'and is stored with its data', true, 'short-state' === ( $GLOBALS['ewpa_test_transients'][ 'mcp_oauth_state_' . md5( 'short-state' ) ]['state'] ?? '' ) );
 
 echo PHP_EOL;
 

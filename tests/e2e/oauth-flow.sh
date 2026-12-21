@@ -35,7 +35,8 @@ CID=$(echo "$RB" | sed -n 's/.*"client_id":"\([^"]*\)".*/\1/p')
 # PKCE pair.
 VER=$(head -c 48 /dev/urandom | base64 | tr -d '=+/\n' | head -c 64)
 CHAL=$(printf '%s' "$VER" | openssl dgst -sha256 -binary | base64 | tr '+/' '-_' | tr -d '=\n')
-ST="st$(date +%s)$RANDOM"
+# 180 characters, like Muse (Meta) sends: longer than a bare transient name can hold (issue #7).
+ST="st$(date +%s)$RANDOM"; ST="$ST$(printf 'x%.0s' $(seq 1 $((180 - ${#ST}))))"
 
 # 4. Log in as the Editor (browser step).
 C -c "$J" -b "$J" -o /dev/null "$B/wp-login.php"

@@ -10,5 +10,9 @@
     },
     "require": {
         "wp-media/mcp-oauth": "2.0"
+    },
+    "scripts": {
+        "post-install-cmd": "@php patches/apply.php",
+        "post-update-cmd": "@php patches/apply.php"
     }
 }

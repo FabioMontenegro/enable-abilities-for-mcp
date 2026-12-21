@@ -1,0 +1,72 @@
+diff --git a/inc/Auth/AuthorizeCallback.php b/inc/Auth/AuthorizeCallback.php
+index 4006a24..fada217 100644
+--- a/inc/Auth/AuthorizeCallback.php
++++ b/inc/Auth/AuthorizeCallback.php
+@@ -73,7 +73,7 @@ public function handle_request(): void {
+ 			wp_die( esc_html__( 'Missing state parameter.', 'mcp-oauth' ), esc_html__( 'OAuth Error', 'mcp-oauth' ), [ 'response' => 400 ] );
+ 		}
+ 
+-		$state_key  = 'mcp_oauth_state_' . $state;
++		$state_key  = AuthorizeEndpoint::stored_state_key( $state );
+ 		$state_data = get_transient( $state_key );
+ 
+ 		if ( false === $state_data || ! is_array( $state_data ) ) {
+diff --git a/inc/Auth/AuthorizeEndpoint.php b/inc/Auth/AuthorizeEndpoint.php
+index e47c2fa..2a00ecf 100644
+--- a/inc/Auth/AuthorizeEndpoint.php
++++ b/inc/Auth/AuthorizeEndpoint.php
+@@ -26,6 +26,32 @@ class AuthorizeEndpoint {
+ 	 */
+ 	const STATE_TTL = 60;
+ 
++	/**
++	 * Build the transient key for a state value (hashed: transient names are capped at 172 chars).
++	 *
++	 * @param string $state The OAuth state.
++	 * @return string
++	 */
++	public static function state_key( string $state ): string {
++		return 'mcp_oauth_state_' . md5( $state );
++	}
++
++	/**
++	 * Return the key a state is stored under, falling back to the pre-hash key.
++	 *
++	 * @param string $state The OAuth state.
++	 * @return string
++	 */
++	public static function stored_state_key( string $state ): string {
++		$key = self::state_key( $state );
++
++		if ( false === get_transient( $key ) && false !== get_transient( 'mcp_oauth_state_' . $state ) ) {
++			return 'mcp_oauth_state_' . $state;
++		}
++
++		return $key;
++	}
++
+ 	/**
+ 	 * CIMD resolver used to dereference and validate the client_id URL.
+ 	 *
+@@ -141,7 +167,7 @@ public function handle_request(): void {
+ 		// Persist the validated client display data alongside the PKCE state so the
+ 		// consent screen can be rendered after login without a second CIMD fetch.
+ 		set_transient(
+-			'mcp_oauth_state_' . $state,
++			self::state_key( $state ),
+ 			[
+ 				'client_id'             => $client_id,
+ 				'client_name'           => (string) ( $client['client_name'] ?? '' ),
+diff --git a/inc/Auth/ConsentEndpoint.php b/inc/Auth/ConsentEndpoint.php
+index c33a9cd..fb63ee1 100644
+--- a/inc/Auth/ConsentEndpoint.php
++++ b/inc/Auth/ConsentEndpoint.php
+@@ -53,7 +53,7 @@ public function handle_request(): void {
+ 		// Nonce verification (CSRF protection) — must happen before consuming the transient.
+ 		check_admin_referer( 'mcp_consent_' . $state, 'mcp_consent_nonce' );
+ 
+-		$state_key  = 'mcp_oauth_state_' . $state;
++		$state_key  = AuthorizeEndpoint::stored_state_key( $state );
+ 		$state_data = get_transient( $state_key );
+ 
+ 		if ( false === $state_data || ! is_array( $state_data ) ) {
