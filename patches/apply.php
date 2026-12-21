@@ -49,6 +49,13 @@ function ewpa_git_apply( string $root, string $flags, string $dir, string $patch
 	return 0 === $code;
 }
 
+exec( 'git --version 2>&1', $ewpa_git_output, $ewpa_git_code ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- build-time script, never shipped.
+
+if ( 0 !== $ewpa_git_code ) {
+	fwrite( STDERR, "patches: git is not on the PATH; it is needed to apply the vendor patches\n" );
+	exit( 1 );
+}
+
 $ewpa_failed = false;
 
 foreach ( $ewpa_patches as $ewpa_file => $ewpa_dir ) {
