@@ -4034,40 +4034,41 @@ msgstr "Demasiados redirect_uris."
 msgid "Unsupported token_endpoint_auth_method."
 msgstr "token_endpoint_auth_method no admitido."
 
-#: includes/oauth-connectors.php:1309
-#: includes/oauth-connectors.php:1364
-#: includes/oauth-connectors.php:1372
-#: includes/oauth-connectors.php:1388
+#: includes/oauth-connectors.php:1323
+#: includes/oauth-connectors.php:1378
+#: includes/oauth-connectors.php:1386
+#: includes/oauth-connectors.php:1402
+#: includes/oauth-connectors.php:1450
 msgid "OAuth Error"
 msgstr "Error de OAuth"
 
-#: includes/oauth-connectors.php:1328
+#: includes/oauth-connectors.php:1342
 msgid "That is a metadata URL, but its host is not among this site's allowed callback URLs, so the document is never fetched. Add a callback URL on that host under Settings › WP Abilities › Connection."
 msgstr "Es una URL de metadatos, pero su host no está entre las URLs de callback permitidas de este sitio, así que el documento nunca se descarga. Añade una URL de callback de ese host en Ajustes › WP Abilities › Conexión."
 
-#: includes/oauth-connectors.php:1329
+#: includes/oauth-connectors.php:1343
 msgid "That is an opaque ID, so it should have been issued by this site. Remove and re-add the connector so it registers itself, or create a client under Settings › WP Abilities › Connection and paste that exact Client ID."
 msgstr "Es un ID opaco, así que debería haberlo emitido este sitio. Elimina y vuelve a añadir el conector para que se registre, o crea un cliente en Ajustes › WP Abilities › Conexión y pega exactamente ese Client ID."
 
 #. translators: 1: the client ID the connector presented, 2: what to do about it
-#: includes/oauth-connectors.php:1335
+#: includes/oauth-connectors.php:1349
 #, php-format
 msgid "This connector is not registered on this site. It presented the client ID: %1$s — %2$s"
 msgstr "Este conector no está registrado en este sitio. Presentó el Client ID: %1$s — %2$s"
 
-#: includes/oauth-connectors.php:1340
+#: includes/oauth-connectors.php:1354
 msgid "Unknown OAuth client"
 msgstr "Cliente OAuth desconocido"
 
-#: includes/oauth-connectors.php:1364
+#: includes/oauth-connectors.php:1378
 msgid "Third-party OAuth connectors are disabled on this site."
 msgstr "Los conectores OAuth de terceros están desactivados en este sitio."
 
-#: includes/oauth-connectors.php:1372
+#: includes/oauth-connectors.php:1386
 msgid "redirect_uri is required."
 msgstr "redirect_uri es obligatorio."
 
-#: includes/oauth-connectors.php:1388
+#: includes/oauth-connectors.php:1402
 msgid "redirect_uri does not match an allowed callback URL."
 msgstr "redirect_uri no coincide con ninguna URL de callback permitida."
 
@@ -4353,3 +4354,7 @@ msgstr "Elementor no permitió que el usuario actual guardara este documento."
 #, php-format
 msgid "Elementor did not save these elements, usually because their widget type is not registered (is the plugin that adds it active?): %s. The previous content was kept."
 msgstr "Elementor no guardó estos elementos, normalmente porque su tipo de widget no está registrado (¿está activo el plugin que lo añade?): %s. Se conservó el contenido anterior."
+
+#: includes/oauth-connectors.php:1449
+msgid "This site could not store the authorization request, so the connection cannot continue. Please try again; if it keeps failing, report it to the site administrator."
+msgstr "Este sitio no pudo guardar la solicitud de autorización, así que la conexión no puede continuar. Inténtalo de nuevo; si sigue fallando, avisa al administrador del sitio."

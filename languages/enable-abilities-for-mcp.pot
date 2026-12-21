@@ -2,14 +2,14 @@
 # This file is distributed under the GPL v2 or later.
 msgid ""
 msgstr ""
-"Project-Id-Version: Enable Abilities for MCP 3.2.0\n"
+"Project-Id-Version: Enable Abilities for MCP 3.2.1\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/plugin\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-15T03:47:01+00:00\n"
+"POT-Creation-Date: 2026-12-21T01:06:23+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: enable-abilities-for-mcp\n"
@@ -4108,41 +4108,46 @@ msgstr ""
 msgid "Unsupported token_endpoint_auth_method."
 msgstr ""
 
-#: includes/oauth-connectors.php:1309
-#: includes/oauth-connectors.php:1364
-#: includes/oauth-connectors.php:1372
-#: includes/oauth-connectors.php:1388
+#: includes/oauth-connectors.php:1323
+#: includes/oauth-connectors.php:1378
+#: includes/oauth-connectors.php:1386
+#: includes/oauth-connectors.php:1402
+#: includes/oauth-connectors.php:1450
 msgid "OAuth Error"
 msgstr ""
 
-#: includes/oauth-connectors.php:1328
+#: includes/oauth-connectors.php:1342
 msgid "That is a metadata URL, but its host is not among this site's allowed callback URLs, so the document is never fetched. Add a callback URL on that host under Settings › WP Abilities › Connection."
 msgstr ""
 
-#: includes/oauth-connectors.php:1329
+#: includes/oauth-connectors.php:1343
 msgid "That is an opaque ID, so it should have been issued by this site. Remove and re-add the connector so it registers itself, or create a client under Settings › WP Abilities › Connection and paste that exact Client ID."
 msgstr ""
 
 #. translators: 1: the client ID the connector presented, 2: what to do about it
-#: includes/oauth-connectors.php:1335
+#: includes/oauth-connectors.php:1349
 #, php-format
 msgid "This connector is not registered on this site. It presented the client ID: %1$s — %2$s"
 msgstr ""
 
-#: includes/oauth-connectors.php:1340
+#: includes/oauth-connectors.php:1354
 msgid "Unknown OAuth client"
 msgstr ""
 
-#: includes/oauth-connectors.php:1364
+#: includes/oauth-connectors.php:1378
 msgid "Third-party OAuth connectors are disabled on this site."
 msgstr ""
 
-#: includes/oauth-connectors.php:1372
+#: includes/oauth-connectors.php:1386
 msgid "redirect_uri is required."
 msgstr ""
 
-#: includes/oauth-connectors.php:1388
+#: includes/oauth-connectors.php:1402
 msgid "redirect_uri does not match an allowed callback URL."
+msgstr ""
+
+#: includes/oauth-connectors.php:1449
+msgid "This site could not store the authorization request, so the connection cannot continue. Please try again; if it keeps failing, report it to the site administrator."
 msgstr ""
 
 #: includes/order-requests.php:258
