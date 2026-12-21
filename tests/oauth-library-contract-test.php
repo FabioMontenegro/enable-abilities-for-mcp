@@ -229,6 +229,12 @@ foreach ( array( 'Auth/AuthorizeCallback.php', 'Auth/ConsentEndpoint.php' ) as $
 	ewpa_check( 'patched_' . basename( $ewpa_file, '.php' ) . '_reads_the_hashed_key', ! ewpa_library_reads_bare_state_key( $ewpa_root, $ewpa_file ) );
 }
 
+$ewpa_authorize_source = (string) file_get_contents( $ewpa_root . '/vendor/wp-media/mcp-oauth/inc/Auth/AuthorizeEndpoint.php' );
+ewpa_check(
+	'patched_AuthorizeEndpoint_writes_the_hashed_key',
+	1 === preg_match( '/set_transient\(\s*self::state_key\(\s*\$state\s*\)/', $ewpa_authorize_source )
+);
+
 // ─── Filters we hook ────────────────────────────────────────────────────────
 
 echo "\n== filters this plugin hooks ==\n";

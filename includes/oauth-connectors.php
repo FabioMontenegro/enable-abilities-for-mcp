@@ -1480,7 +1480,11 @@ function ewpa_oauth_maybe_handle_callback(): void {
 		return;
 	}
 
-	$state_key  = ewpa_oauth_state_key( $state );
+	// Read through the library's fallback, when it has one, so a flow started
+	// under the pre-hash key just before an update still finds its state.
+	$state_key  = method_exists( '\WPMedia\MCP\OAuth\Auth\AuthorizeEndpoint', 'stored_state_key' )
+		? \WPMedia\MCP\OAuth\Auth\AuthorizeEndpoint::stored_state_key( $state )
+		: ewpa_oauth_state_key( $state );
 	$state_data = get_transient( $state_key );
 
 	if ( ! is_array( $state_data ) ) {
