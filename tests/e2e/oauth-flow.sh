@@ -137,10 +137,12 @@ CA=$(cimd_authorize "$CCID" "$CCB" "$CST")
 CNEXT=$(echo "$CA" | cut -d' ' -f2-)
 echo "$CNEXT" | grep -q "authorize-callback" && ok "17 CIMD authorize: site fetched $CCID and accepted it" || ko 17 "$CA :: $(body_text)"
 
-# 18. The resolved client is cached with source=cimd (proves the outbound fetch ran).
-CK="ewpa_cimd_$(printf '%s' "$CCID" | md5sum | cut -c1-32)"
+# 18. The fetched document is cached (proves the outbound fetch ran).
+# The key carries the cache version, bumped whenever the allowlist is saved.
+CV=$(e2e_wp option get ewpa_oauth_cimd_cache_version 2>/dev/null | tr -d '\r\n'); CV="${CV:-0}"
+CK="ewpa_cimd_$(printf '%s|%s' "$CV" "$CCID" | md5sum | cut -c1-32)"
 CR=$(e2e_wp transient get "$CK" --format=json 2>/dev/null)
-echo "$CR" | grep -q '"source":"cimd"' && echo "$CR" | grep -q "$CX" && ok "18 CIMD client cached (source=cimd, publisher chatgpt.com)" || ko 18 "${CR:-no transient}"
+echo "$CR" | grep -q '"publisher":"chatgpt.com"' && echo "$CR" | grep -q '"fetched":' && echo "$CR" | grep -q "$CX" && ok "18 CIMD document cached (publisher chatgpt.com)" || ko 18 "${CR:-no transient}"
 
 # 19-20. Consent as Editor -> code at the chatgpt.com callback.
 CCS=$(C -c "$J" -b "$J" "$CNEXT")
