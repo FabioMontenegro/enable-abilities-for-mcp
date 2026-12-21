@@ -5,7 +5,7 @@ Tags: mcp, ai, rest-api, content-management, woocommerce
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.0
-Stable tag: 3.2.1
+Stable tag: 3.2.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -279,6 +279,9 @@ Yes — strict OAuth clients require a direct `200` on `/.well-known/oauth-autho
 
 == Changelog ==
 
+= 3.2.2 =
+* Fix: connecting a client that sends a long OAuth `state`, such as Muse (Meta), no longer fails with "Invalid or expired state" on sites without a persistent object cache. The state was stored in a transient named after the full state, and WordPress cannot store transient names longer than 172 characters, so any state over 156 characters was lost before the consent screen. The state is now stored under a hashed name, by applying the fix from the bundled wp-media/mcp-oauth library (wp-media/mcp-oauth#69) ahead of its release. If the state still cannot be stored, the authorization now stops with a clear error instead of the misleading "expired state" one. Reported by @fcg00016.
+
 = 3.2.1 =
 * Fix: editing an Elementor element with `ewpa/elementor-update-element` or `ewpa/elementor-bind-dynamic-field` no longer clears the Elementor cache of the whole site, which also made cache plugins such as WP Rocket purge every page. Both abilities now save through Elementor's own document API, as the editor does, so only the edited page's CSS and cache are refreshed. Like a save from the editor, each edit now adds a revision and filters the page's HTML for users without `unfiltered_html`. If Elementor would drop an element, for example a widget whose plugin is inactive, the previous content is kept and the ability returns an error naming it. Reported by @solarssk.
 
@@ -435,6 +438,9 @@ Security release. Text that visitors and customers write, such as comments and o
 * See [changelog.txt](https://plugins.trac.wordpress.org/browser/enable-abilities-for-mcp/trunk/changelog.txt) for the full history of older versions.
 
 == Upgrade Notice ==
+
+= 3.2.2 =
+Connectors that send a long OAuth state, such as Muse (Meta), can connect again.
 
 = 3.2.1 =
 Editing one Elementor element no longer purges the cache of the whole site.
