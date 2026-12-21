@@ -1417,8 +1417,9 @@ function ewpa_oauth_maybe_handle_authorize(): void {
 		ewpa_oauth_redirect_error( $redirect_uri, 'invalid_request', '' );
 	}
 
-	$stored = set_transient(
-		ewpa_oauth_state_key( $state ),
+	$state_key = ewpa_oauth_state_key( $state );
+	$stored    = set_transient(
+		$state_key,
 		array(
 			'client_id'             => $client_id,
 			'client_name'           => (string) ( $client['client_name'] ?? '' ),
@@ -1434,8 +1435,13 @@ function ewpa_oauth_maybe_handle_authorize(): void {
 	);
 
 	// Fail here, naming the cause, rather than at the callback with a misleading
-	// "expired state" (a transient name that is too long is never stored).
-	if ( ! $stored ) {
+	// "expired state". Without a persistent object cache a transient name over
+	// 172 characters cannot be stored, yet MySQL outside strict mode truncates it
+	// and reports success, and reading it back in this request hits the runtime
+	// cache, so neither the return value nor a read-back can be trusted for it.
+	$too_long = ! wp_using_ext_object_cache() && strlen( $state_key ) > 172;
+
+	if ( ! $stored || $too_long ) {
 		ewpa_oauth_log(
 			'AUTHORIZE',
 			'rejected: state transient could not be stored',

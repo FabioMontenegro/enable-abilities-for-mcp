@@ -334,10 +334,12 @@ function get_transient( $key ) {
 }
 
 function set_transient( $key, $value, $expiration = 0 ) {
-	// Like WordPress without a persistent object cache: '_transient_timeout_' . $key
-	// has to fit wp_options.option_name (varchar 191), so longer names are not stored.
+	// Like WordPress without a persistent object cache on MySQL outside strict mode:
+	// '_transient_timeout_' . $key has to fit wp_options.option_name (varchar 191), so
+	// a longer name is silently truncated and the write still reports success.
 	if ( strlen( $key ) > 172 ) {
-		return false;
+		$GLOBALS['ewpa_test_transients'][ substr( $key, 0, 172 ) ] = $value;
+		return true;
 	}
 
 	$GLOBALS['ewpa_test_transients'][ $key ] = $value;
@@ -707,6 +709,10 @@ function is_user_logged_in() {
 
 function get_current_user_id() {
 	return 1;
+}
+
+function wp_using_ext_object_cache() {
+	return false;
 }
 // phpcs:enable
 
